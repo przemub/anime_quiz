@@ -322,6 +322,22 @@ class PageMarkupTestCase(ViewTestCase):
         self.assertContains(response, f'data-max-users="{MAX_USERS}"')
 
 
+class UserChoiceTestCase(ViewTestCase):
+    def test_stops_at_first_user_with_songs(self):
+        with mock.patch.object(
+            UserThemesView,
+            "_apply_themes_filters",
+            wraps=UserThemesView._apply_themes_filters,
+        ) as apply_filters:
+            response = self.get(
+                lambda _user, _statuses: [_playable_theme(1)],
+                {"user": ["first", "second", "third"]},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(apply_filters.call_count, 1)
+
+
 class FallbackTestCase(ViewTestCase):
     """Falling back to przemub's list must not crash the view."""
 

@@ -311,6 +311,7 @@ class UserThemesView(View):
             )
             if filtered:
                 themes = filtered
+                break
             else:
                 alerts.append(f"After filtering, user {user} has an empty list.")
 
