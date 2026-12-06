@@ -182,13 +182,16 @@ class UserThemesView(View):
                         for video in entry["videos"]
                         if video["lyrics"] is True
                     )
-                theme["animethemeentries"] = [
-                    entry
-                    for entry in theme["animethemeentries"]
-                    if entry["videos"]
-                ]
 
-        # Exclude themes with only hentai or spoiler videos
+        # Exclude entries without videos (not uploaded yet or filtered out)
+        for theme in themes:
+            theme["animethemeentries"] = [
+                entry
+                for entry in theme["animethemeentries"]
+                if entry["videos"]
+            ]
+
+        # Exclude themes with only hentai, spoiler or no videos
         themes = [theme for theme in themes if theme["animethemeentries"]]
 
         return themes

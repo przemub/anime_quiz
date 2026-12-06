@@ -149,6 +149,24 @@ class ApplyThemesFiltersTestCase(TestCase):
         )
         self.assertEqual([t["id"] for t in result], [1])
 
+    def test_exclude_entries_without_videos(self):
+        """Entries with no videos are removed, and so are themes left empty."""
+        with_video = make_theme(1)
+        partial = make_theme(2)
+        partial["animethemeentries"].append(
+            {"spoiler": False, "nsfw": False, "videos": []}
+        )
+        no_videos = make_theme(3)
+        no_videos["animethemeentries"][0]["videos"] = []
+
+        result = UserThemesView._apply_themes_filters(
+            [with_video, partial, no_videos],
+            openings=True, endings=True, spoilers=True, nsfw=True, karaoke=False,
+        )
+
+        self.assertEqual([t["id"] for t in result], [1, 2])
+        self.assertEqual(len(result[1]["animethemeentries"]), 1)
+
     def test_all_filtered_out(self):
         """Returns empty list when no themes match filters."""
         themes = [make_theme(1, type="ED")]
