@@ -11,7 +11,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "anime_quiz"
 version = "1.0"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 authors = [{name = "Przemysław Buczkowski", email = "prem@prem.moe"}]
 description = "Anime Themes Quiz for people with taste."
 classifiers = [
