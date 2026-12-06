@@ -20,6 +20,7 @@ import random as random_module
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import render
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.views.generic.base import View
 
@@ -290,15 +291,24 @@ class UserThemesView(View):
             alerts.append("Playing przemub's list.")
             try:
                 przemub_themes = self._get_user_themes("przemub", statuses)
-            except TaskStatus as status:
+            except (TaskStatus, MyanimelistException) as status:
                 return HttpResponse(
-                    "quiz.moe is temporarily unavailable. "
-                    "Come back in a minute!<br>Message:<br> "
-                    + status.args[0],
+                    format_html(
+                        "quiz.moe is temporarily unavailable. "
+                        "Come back in a minute!<br>Message:<br> {}",
+                        status.args[0],
+                    ),
                     status=503,
                 )
             themes = self._apply_themes_filters(
                 przemub_themes, openings, endings, spoilers, nsfw, karaoke
+            )
+
+        if not themes:
+            return HttpResponse(
+                "No songs match the selected filters. "
+                "Try enabling more types or lists.",
+                status=404,
             )
 
         last_chosen = request.session.get("last_chosen", [])

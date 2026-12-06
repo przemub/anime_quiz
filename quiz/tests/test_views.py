@@ -176,32 +176,68 @@ class ApplyThemesFiltersTestCase(TestCase):
         self.assertEqual(result, [])
 
 
+def _playable_theme(id, type="OP"):
+    theme = make_theme(id, type=type)
+    theme.update(anime_title="Anime", slug=f"{type}1")
+    return theme
+
+
 @override_settings(
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 )
-class AlertEscapingTestCase(TestCase):
+class ViewTestCase(TestCase):
+    """Requests the quiz view with _get_user_themes mocked out."""
+
+    def get(self, get_user_themes, params):
+        with mock.patch.object(
+            UserThemesView,
+            "_get_user_themes",
+            staticmethod(get_user_themes),
+        ), mock.patch("quiz.views.find_cached_lyrics", return_value=None):
+            return self.client.get("/", params)
+
+
+class AlertEscapingTestCase(ViewTestCase):
     """Usernames shown in alerts must be HTML-escaped."""
 
     PAYLOAD = "<img src=x onerror=alert(1)>"
 
-    @staticmethod
-    def _get_user_themes(user, _statuses):
-        if user == AlertEscapingTestCase.PAYLOAD:
-            raise MyanimelistException(f"User {user} does not exist on MAL.")
-        theme = make_theme(1)
-        theme.update(anime_title="Anime", slug="OP1")
-        return [theme]
-
     def test_username_is_escaped(self):
-        with mock.patch.object(
-            UserThemesView,
-            "_get_user_themes",
-            staticmethod(self._get_user_themes),
-        ), mock.patch("quiz.views.find_cached_lyrics", return_value=None):
-            response = self.client.get("/", {"user": self.PAYLOAD})
+        def get_user_themes(user, _statuses):
+            if user == self.PAYLOAD:
+                raise MyanimelistException(f"User {user} does not exist on MAL.")
+            return [_playable_theme(1)]
+
+        response = self.get(get_user_themes, {"user": self.PAYLOAD})
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(self.PAYLOAD.encode(), response.content)
         self.assertContains(
             response, "User &lt;img src=x onerror=alert(1)&gt; does not exist."
+        )
+
+
+class FallbackTestCase(ViewTestCase):
+    """Falling back to przemub's list must not crash the view."""
+
+    def test_fallback_empty_after_filtering(self):
+        """Only endings requested, but every list has only openings."""
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1, type="OP")],
+            {"user": "someone", "default": "no", "t-ed": "on"},
+        )
+
+        self.assertContains(
+            response, "No songs match the selected filters.", status_code=404
+        )
+
+    def test_fallback_mal_error(self):
+        """MAL fails for both the user and the przemub fallback."""
+        def get_user_themes(user, _statuses):
+            raise MyanimelistException(f"Failed to download user {user} from MAL.")
+
+        response = self.get(get_user_themes, {"user": "someone"})
+
+        self.assertContains(
+            response, "Failed to download user przemub from MAL.", status_code=503
         )
