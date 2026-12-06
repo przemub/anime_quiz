@@ -28,7 +28,7 @@ from .mal import get_raw_mal, filter_mal, MyanimelistException
 from .tasks import GetUserThemesTask, find_cached_lyrics
 
 random = random_module.SystemRandom()
-logger = logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 class TaskStatus(Exception):
@@ -150,7 +150,7 @@ class UserThemesView(View):
             theme for theme in themes if theme["id"] not in recently_played
         ]
 
-        logger.info(
+        logger.debug(
             "Theme selection: %d themes, %d candidates, %d last_chosen",
             len(themes), len(new_themes), len(last_chosen),
         )
