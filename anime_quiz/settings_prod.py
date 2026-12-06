@@ -19,6 +19,10 @@ from anime_quiz.logging_config import build_logging
 
 DEBUG = False
 
+# localhost is used by the Docker health check.
+ALLOWED_HOSTS = os.getenv("QUIZ_ALLOWED_HOSTS", "quiz.moe").split(",") + ["localhost"]
+CSRF_COOKIE_SECURE = True
+
 LOGGING = build_logging(json_logs=True, bugsnag=BUGSNAG is not None)
 
 if os.environ.get("QUIZ_SECRET_KEY", None):
