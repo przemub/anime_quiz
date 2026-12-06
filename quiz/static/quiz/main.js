@@ -267,7 +267,7 @@ function initializePlayer () {
     })
   }
 
-  startButton.addEventListener('click', play)
+  startButton.onclick = play
   player.addEventListener('canplaythrough', play)
   player.addEventListener('ended', loadNextSong)
 
