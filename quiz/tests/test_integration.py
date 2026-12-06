@@ -148,11 +148,11 @@ class ThemesWorkerTestCase(SimpleTestCase):
 
         cache.clear()
         self.task = IntegrationTestGetUserThemesTask()
-        self.task._client.delete(self.task.name)
+        self.task._client.delete(self.task.name, self.task._processing)
 
     def tearDown(self):
         tasks.exit_event.clear()
-        self.task._client.delete(self.task.name)
+        self.task._client.delete(self.task.name, self.task._processing)
 
     @mock.patch("quiz.tasks.GetLyricsTask.add_tasks")
     @mock.patch(
@@ -186,6 +186,7 @@ class ThemesWorkerTestCase(SimpleTestCase):
         self.assertFalse(worker.is_alive())
         request_animes.assert_called_once()
         self.assertEqual(self.task._client.zcard(self.task.name), 0)
+        self.assertEqual(self.task._client.zcard(self.task._processing), 0)
 
         steins_gate = cache.get("themes-9253")
         self.assertEqual(
@@ -211,3 +212,90 @@ class ThemesWorkerTestCase(SimpleTestCase):
             }, 0.0),
             lyrics_tasks,
         )
+
+
+class IntegrationTestQueueTask(tasks.TaskBase):
+    name = "test_queue_task"
+    batch_size = 3
+
+
+@tag("integration")
+class QueueTestCase(SimpleTestCase):
+    """Run the task queue against Redis from settings.QUEUE_DB."""
+
+    def setUp(self):
+        try:
+            redis.from_url(
+                settings.QUEUE_DB, socket_connect_timeout=1
+            ).ping()
+        except redis.exceptions.ConnectionError:
+            self.skipTest(f"Redis at {settings.QUEUE_DB} is unreachable")
+
+        self.task = IntegrationTestQueueTask()
+        self.client = self.task._client
+        self.client.delete(self.task.name, self.task._processing)
+
+    def tearDown(self):
+        self.client.delete(self.task.name, self.task._processing)
+
+    def test_pop_batch_moves_tasks_to_processing(self):
+        self.task.add_tasks([({"i": i}, i) for i in range(5)])
+
+        batch = self.task._pop_batch()
+
+        self.assertEqual(
+            batch, [('{"i": 0}', 0.0), ('{"i": 1}', 1.0), ('{"i": 2}', 2.0)]
+        )
+        self.assertEqual(
+            self.client.zrange(self.task._processing, 0, -1, withscores=True),
+            [["{\"i\": 0}", 0.0], ["{\"i\": 1}", 1.0], ["{\"i\": 2}", 2.0]],
+        )
+        self.assertEqual(self.client.zcard(self.task.name), 2)
+
+    def test_pop_batch_of_one(self):
+        self.task.batch_size = 1
+        self.task.add_tasks([({"i": i}, i) for i in range(2)])
+
+        self.assertEqual(self.task._pop_batch(), [('{"i": 0}', 0.0)])
+        self.assertEqual(self.client.zcard(self.task._processing), 1)
+        self.assertEqual(self.client.zcard(self.task.name), 1)
+
+    def test_restores_unfinished_tasks(self):
+        """Tasks taken by a stopped worker go back with their priority."""
+        self.task.add_tasks([({"i": i}, i) for i in range(4)])
+        self.task._pop_batch()
+        self.task.add_tasks([({"i": 1}, 0.5)])
+
+        self.task._restore_unfinished()
+
+        self.assertEqual(self.client.zcard(self.task._processing), 0)
+        self.assertEqual(
+            self.client.zrange(self.task.name, 0, -1, withscores=True),
+            [
+                ["{\"i\": 0}", 0.0],
+                ["{\"i\": 1}", 0.5],
+                ["{\"i\": 2}", 2.0],
+                ["{\"i\": 3}", 3.0],
+            ],
+        )
+
+    def test_finished_tasks_leave_processing(self):
+        self.task.add_tasks([({"i": i}, i) for i in range(2)])
+        self.task.run = mock.Mock()
+
+        def stop_when_empty():
+            batch = tasks.TaskBase._pop_batch(self.task)
+            if self.client.zcard(self.task.name) == 0:
+                tasks.exit_event.set()
+            return batch
+
+        try:
+            with mock.patch.object(
+                self.task, "_pop_batch", side_effect=stop_when_empty
+            ):
+                self.task.listen_for_tasks()
+        finally:
+            tasks.exit_event.clear()
+
+        self.assertEqual(self.task.run.call_count, 2)
+        self.assertEqual(self.client.zcard(self.task._processing), 0)

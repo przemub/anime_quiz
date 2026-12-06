@@ -17,6 +17,7 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest import mock
+from urllib.error import HTTPError
 
 import requests
 from django.core.cache import cache
@@ -28,7 +29,16 @@ from quiz.animethemes import (
     AnimeThemesUnreachable,
     request_animes,
 )
-from quiz.tasks import GetLyricsTask, GetUserThemesTask, RetryTask
+from quiz.tasks import (
+    ATTEMPTS_KEY,
+    FAILURE_DELAY,
+    MAX_ATTEMPTS,
+    MAX_LYRICS_WAITING_TIME,
+    GetLyricsTask,
+    GetUserThemesTask,
+    RetryTask,
+    TaskBase,
+)
 
 
 def make_graphql_anime(mal_id: int, theme_id: int) -> dict:
@@ -267,20 +277,6 @@ class GetLyricsTaskTestCase(SimpleTestCase):
 class PopBatchTestCase(SimpleTestCase):
     """Tests for taking several queued tasks at once."""
 
-    def test_takes_up_to_batch_size(self):
-        """After the first task, takes batch_size - 1 more."""
-        task = GetUserThemesTask()
-        task._client = mock.Mock()
-        task._client.bzpopmin.return_value = ["queue", '{"a": 1}', 1.0]
-        task._client.zpopmin.return_value = [('{"b": 2}', 2.0)]
-
-        batch = task._pop_batch()
-
-        task._client.zpopmin.assert_called_once_with(
-            task.name, task.batch_size - 1
-        )
-        self.assertEqual(batch, [('{"a": 1}', 1.0), ('{"b": 2}', 2.0)])
-
     @mock.patch("quiz.tasks.exit_event")
     def test_returns_none_on_exit(self, exit_event):
         """Stops waiting when the worker is asked to exit."""
@@ -289,3 +285,99 @@ class PopBatchTestCase(SimpleTestCase):
         task._client = mock.Mock()
 
         self.assertIsNone(task._pop_batch())
+
+
+class FailingTask(TaskBase):
+    name = "failing_task"
+
+    def __init__(self):
+        super().__init__()
+        self._client = mock.MagicMock()
+        self.received = []
+
+    def run(self, **kwargs):
+        self.received.append(kwargs)
+        raise ValueError("boom")
+
+
+@mock.patch("quiz.tasks.exit_event")
+class FailedTaskTestCase(SimpleTestCase):
+    """Tasks failing unexpectedly are tried again a few times."""
+
+    def run_once(self, task, serialized_batch):
+        with mock.patch.object(
+            task, "_pop_batch", side_effect=[serialized_batch, None]
+        ), mock.patch.object(task, "add_tasks") as add_tasks:
+            task.listen_for_tasks()
+        return add_tasks
+
+    def setUp(self):
+        self.task = FailingTask()
+
+    def test_requeued_with_attempt_counter(self, exit_event):
+        exit_event.is_set.return_value = False
+        exit_event.wait.return_value = False
+
+        add_tasks = self.run_once(self.task, [('{"a": 1}', 3.0)])
+
+        self.assertEqual(self.task.received, [{"a": 1}])
+        add_tasks.assert_called_once_with([({"a": 1, ATTEMPTS_KEY: 2}, 3.0)])
+        exit_event.wait.assert_called_once_with(FAILURE_DELAY)
+        self.task._client.zrem.assert_called_once_with(
+            f"{self.task.name}:processing", '{"a": 1}'
+        )
+
+    def test_counter_is_not_passed_to_run(self, exit_event):
+        exit_event.is_set.return_value = False
+        exit_event.wait.return_value = False
+
+        add_tasks = self.run_once(
+            self.task, [(f'{{"a": 1, "{ATTEMPTS_KEY}": 2}}', 3.0)]
+        )
+
+        self.assertEqual(self.task.received, [{"a": 1}])
+        add_tasks.assert_called_once_with([({"a": 1, ATTEMPTS_KEY: 3}, 3.0)])
+
+    def test_gives_up_after_max_attempts(self, exit_event):
+        exit_event.is_set.return_value = False
+
+        add_tasks = self.run_once(
+            self.task,
+            [(f'{{"a": 1, "{ATTEMPTS_KEY}": {MAX_ATTEMPTS}}}', 3.0)],
+        )
+
+        self.assertEqual(self.task.received, [{"a": 1}])
+        add_tasks.assert_not_called()
+
+    def test_retry_task_is_requeued_unchanged(self, exit_event):
+        exit_event.is_set.return_value = False
+        self.task.run = mock.Mock(side_effect=RetryTask())
+
+        add_tasks = self.run_once(self.task, [('{"a": 1}', 3.0)])
+
+        add_tasks.assert_called_once_with([({"a": 1}, 3.0)])
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache"
+        }
+    }
+)
+class LyricsBackoffTestCase(SimpleTestCase):
+    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
+    @mock.patch("quiz.tasks.exit_event")
+    def test_backoff_is_capped(self, exit_event, search_lyrics):
+        """Repeated 429s never make the worker wait more than the cap."""
+        cache.clear()
+        exit_event.is_set.return_value = False
+        exit_event.wait.return_value = False
+        search_lyrics.side_effect = [
+            HTTPError("url", 429, "Too Many Requests", {}, None)
+        ] * 20 + ["lyrics"]
+
+        GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
+
+        waits = [c.args[0] for c in exit_event.wait.call_args_list]
+        self.assertEqual(max(waits), MAX_LYRICS_WAITING_TIME)

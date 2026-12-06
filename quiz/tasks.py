@@ -59,6 +59,27 @@ class RetryTask(Exception):
     """If raised, the task will be added back to the queue."""
 
 
+# Tasks failing with other exceptions are tried this many times in total.
+MAX_ATTEMPTS = 3
+# Seconds to wait before running a failed task again, times the attempt.
+FAILURE_DELAY = 5
+ATTEMPTS_KEY = "_attempts"
+
+# Moves the first task, already popped with BZPOPMIN, and up to ARGV[3]
+# more from the queue (KEYS[1]) to the processing set (KEYS[2]).
+_TAKE_BATCH = """
+redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
+local more = {}
+if tonumber(ARGV[3]) > 0 then
+    more = redis.call('ZPOPMIN', KEYS[1], ARGV[3])
+    for i = 1, #more, 2 do
+        redis.call('ZADD', KEYS[2], more[i + 1], more[i])
+    end
+end
+return more
+"""
+
+
 class TaskBase:
     name: str
     # How many queued tasks to take at once and pass to run_batch.
@@ -67,7 +88,12 @@ class TaskBase:
 
     def __init__(self):
         self._client = redis_client()
+        self._take_batch = self._client.register_script(_TAKE_BATCH)
         super().__init__()
+
+    @property
+    def _processing(self) -> str:
+        return f"{self.name}:processing"
 
     def run(self, **kwargs) -> None:
         raise NotImplementedError()
@@ -105,18 +131,47 @@ class TaskBase:
         if response is None:
             return None
         _name, serialized_kwargs, priority = response
-        batch = [(serialized_kwargs, priority)]
 
-        if self.batch_size > 1:
-            batch.extend(
-                (member, score)
-                for member, score
-                in self._client.zpopmin(self.name, self.batch_size - 1)
+        more = self._take_batch(
+            keys=[self.name, self._processing],
+            args=[serialized_kwargs, priority, self.batch_size - 1],
+        )
+        return [(serialized_kwargs, priority)] + [
+            (member, float(score))
+            for member, score in zip(more[::2], more[1::2])
+        ]
+
+    def _restore_unfinished(self) -> None:
+        """Requeue tasks a previous worker took but did not finish."""
+        with self._client.pipeline() as pipe:
+            pipe.zunionstore(
+                self.name, [self.name, self._processing], aggregate="MIN"
             )
-        return batch
+            pipe.delete(self._processing)
+            restored = pipe.execute()[0]
+        if restored:
+            logger.info("Restored unfinished tasks %s", self.name)
+
+    def _retry_failed(self, batch: list[tuple[dict, float]]) -> None:
+        attempt = max(kwargs.get(ATTEMPTS_KEY, 1) for kwargs, _ in batch)
+        if attempt >= MAX_ATTEMPTS:
+            logger.error(
+                "Giving up on task %s, kwargs %s after %d attempts.",
+                self.name,
+                [kwargs for kwargs, _ in batch],
+                attempt,
+            )
+            return
+
+        self.add_tasks([
+            ({**kwargs, ATTEMPTS_KEY: attempt + 1}, priority)
+            for kwargs, priority in batch
+        ])
+        exit_event.wait(FAILURE_DELAY * attempt)
 
     def listen_for_tasks(self) -> None:
         logger.info(f"Listening for tasks %s", self.name)
+        self._restore_unfinished()
 
         while not exit_event.is_set():
             with start_span(f"task_{self.name}") as span:
@@ -136,9 +191,16 @@ class TaskBase:
                     min(priority for _, priority in serialized_batch)
                 )
 
-                batch = [
+                queued_batch = [
                     (json.loads(serialized), priority)
                     for serialized, priority in serialized_batch
+                ]
+                batch = [
+                    (
+                        {k: v for k, v in kwargs.items() if k != ATTEMPTS_KEY},
+                        priority,
+                    )
+                    for kwargs, priority in queued_batch
                 ]
                 kwargs_list = [kwargs for kwargs, _ in batch]
 
@@ -163,7 +225,7 @@ class TaskBase:
                         kwargs_list,
                         extra=log_extra,
                     )
-                    self.add_tasks(batch)
+                    self.add_tasks(queued_batch)
                 except Exception:  # noqa
                     logger.exception(
                         "Failed to execute task %s, kwargs %s!",
@@ -171,6 +233,7 @@ class TaskBase:
                         kwargs_list,
                         extra=log_extra,
                     )
+                    self._retry_failed(queued_batch)
                 else:
                     logger.info(
                         "Executed task %s, kwargs %s successfully!",
@@ -179,6 +242,10 @@ class TaskBase:
                         extra=log_extra,
                     )
                 finally:
+                    self._client.zrem(
+                        self._processing,
+                        *(serialized for serialized, _ in serialized_batch),
+                    )
                     for kwargs in kwargs_list:
                         self.after_return(**kwargs)
 
@@ -248,6 +315,9 @@ class GetUserThemesTask(TaskBase):
             GetLyricsTask().add_tasks(lyrics_tasks)
 
 
+MAX_LYRICS_WAITING_TIME = 60 * 60
+
+
 def find_cached_lyrics(song_id) -> str | None:
     cache_key = f"lyrics-{song_id}"
 
@@ -290,7 +360,9 @@ class GetLyricsTask(TaskBase):
                         if exit_event.wait(self.waiting_time):
                             raise RetryTask()
 
-                        self.waiting_time *= 2
+                        self.waiting_time = min(
+                            self.waiting_time * 2, MAX_LYRICS_WAITING_TIME
+                        )
                         continue
                     raise Exception("Failed to query /lyrics") from he
 
