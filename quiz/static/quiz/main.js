@@ -195,6 +195,8 @@ function initializePage () {
   })
 
   const volumeRange = document.getElementById('volume-range')
+  const volume = parseFloat(localStorage.getItem('volume'))
+  if (!isNaN(volume)) volumeRange.value = volume.toString()
   volumeRange.addEventListener('input', function () {
     const player = document.getElementById('player')
     player.volume = parseFloat(volumeRange.value)
