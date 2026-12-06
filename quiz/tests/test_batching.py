@@ -17,7 +17,6 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest import mock
-from urllib.error import HTTPError
 
 import requests
 from django.core.cache import cache
@@ -29,15 +28,17 @@ from quiz.animethemes import (
     AnimeThemesUnreachable,
     request_animes,
 )
+from quiz.lrclib import LrclibTryLater
 from quiz.tasks import (
     ATTEMPTS_KEY,
     FAILURE_DELAY,
+    LYRICS_NOT_FOUND,
     MAX_ATTEMPTS,
-    MAX_LYRICS_WAITING_TIME,
     GetLyricsTask,
     GetUserThemesTask,
     RetryTask,
     TaskBase,
+    find_cached_lyrics,
 )
 
 
@@ -186,7 +187,11 @@ class GetUserThemesTaskTestCase(SimpleTestCase):
         theme = {
             "id": 20,
             "anime_title": "Two",
-            "song": {"id": 200, "title": "Song", "artists": []},
+            "song": {
+                "id": 200,
+                "title": "Song",
+                "artists": [{"name": "Artist"}],
+            },
         }
         request_animes_.return_value = {2: [theme], 3: []}
 
@@ -200,7 +205,12 @@ class GetUserThemesTaskTestCase(SimpleTestCase):
         self.assertEqual(cache.get("themes-2"), [theme])
         self.assertEqual(cache.get("themes-3"), [])
         add_lyrics.assert_called_once_with([
-            ({"song_id": 200, "anime_title": "Two", "song_title": "Song"}, 5)
+            ({
+                "song_id": 200,
+                "anime_title": "Two",
+                "song_title": "Song",
+                "artists": ["Artist"],
+            }, 5)
         ])
 
     @mock.patch("quiz.tasks.request_animes")
@@ -253,25 +263,46 @@ class GetLyricsTaskTestCase(SimpleTestCase):
     def setUp(self):
         cache.clear()
 
-    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
+    @mock.patch("quiz.tasks.search_lyrics")
     def test_caches_plain_text(self, search_lyrics):
         search_lyrics.return_value = "first line\nsecond <line>"
 
-        GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
+        GetLyricsTask().run(
+            song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
+        )
 
-        self.assertEqual(cache.get("lyrics-1"), "first line\nsecond <line>")
+        search_lyrics.assert_called_once_with("Song", ["Artist"])
+        self.assertEqual(find_cached_lyrics(1), "first line\nsecond <line>")
 
-    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
+    @mock.patch("quiz.tasks.search_lyrics")
+    def test_caches_not_found(self, search_lyrics):
+        search_lyrics.return_value = None
+
+        GetLyricsTask().run(
+            song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
+        )
+
+        self.assertEqual(find_cached_lyrics(1), LYRICS_NOT_FOUND)
+
+    def test_ignores_lyrics_cached_from_animelyrics(self):
+        """Lyrics from animelyrics, cached with <br> for newlines, are not read."""
+        cache.set("lyrics-1", "first line<br>second line")
+
+        self.assertIsNone(find_cached_lyrics(1))
+
+    @mock.patch("quiz.tasks.search_lyrics")
     @mock.patch("quiz.tasks.exit_event")
     def test_exiting_retries_instead_of_caching(self, exit_event, search_lyrics):
-        """Shutting down hands the task back rather than caching "Not found"."""
-        exit_event.is_set.return_value = True
+        """Shutting down while throttled hands the task back, caching nothing."""
+        search_lyrics.side_effect = LrclibTryLater(429)
+        exit_event.wait.return_value = True
 
         with self.assertRaises(RetryTask):
-            GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
+            GetLyricsTask().run(
+                song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
+            )
 
-        search_lyrics.assert_not_called()
-        self.assertIsNone(cache.get("lyrics-1"))
+        self.assertIsNone(find_cached_lyrics(1))
 
 
 class PopBatchTestCase(SimpleTestCase):
@@ -356,28 +387,3 @@ class FailedTaskTestCase(SimpleTestCase):
         add_tasks = self.run_once(self.task, [('{"a": 1}', 3.0)])
 
         add_tasks.assert_called_once_with([({"a": 1}, 3.0)])
-
-
-@override_settings(
-    CACHES={
-        "default": {
-            "BACKEND": "django.core.cache.backends.locmem.LocMemCache"
-        }
-    }
-)
-class LyricsBackoffTestCase(SimpleTestCase):
-    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
-    @mock.patch("quiz.tasks.exit_event")
-    def test_backoff_is_capped(self, exit_event, search_lyrics):
-        """Repeated 429s never make the worker wait more than the cap."""
-        cache.clear()
-        exit_event.is_set.return_value = False
-        exit_event.wait.return_value = False
-        search_lyrics.side_effect = [
-            HTTPError("url", 429, "Too Many Requests", {}, None)
-        ] * 20 + ["lyrics"]
-
-        GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
-
-        waits = [c.args[0] for c in exit_event.wait.call_args_list]
-        self.assertEqual(max(waits), MAX_LYRICS_WAITING_TIME)

@@ -209,6 +209,7 @@ class ThemesWorkerTestCase(SimpleTestCase):
                 "song_id": steins_gate[0]["song"]["id"],
                 "anime_title": "Steins;Gate",
                 "song_title": "Hacking to the Gate",
+                "artists": ["Kanako Itou"],
             }, 0.0),
             lyrics_tasks,
         )

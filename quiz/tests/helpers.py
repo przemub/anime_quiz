@@ -34,5 +34,9 @@ def make_theme(id, type="OP", spoiler=False, nsfw=False, lyrics=False) -> Theme:
                 "videos": [{"lyrics": lyrics, "link": "https://example.com"}],
             }
         ],
-        "song": {"title": f"Song {id}", "artists": [{"name": f"Artist {id}"}]},
+        "song": {
+            "id": id,
+            "title": f"Song {id}",
+            "artists": [{"name": f"Artist {id}"}],
+        },
     }

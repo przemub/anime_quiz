@@ -351,7 +351,7 @@ class UserThemesView(View):
             random.choice(theme["animethemeentries"])["videos"]
         )["link"].replace("staging.", "")
 
-        lyrics = find_cached_lyrics(song_id=theme["id"]) or "Not found yet"
+        lyrics = find_cached_lyrics(song_id=theme["song"]["id"]) or "Not found yet"
 
         context = {
             "url": url,

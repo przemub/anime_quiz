@@ -20,16 +20,14 @@ import logging
 import os
 import signal
 import threading
-from urllib.error import HTTPError
 
-import animelyrics
 import bugsnag
 import redis
 from django.conf import settings
 from django.core.cache import cache
-from first import first
 
 from quiz.animethemes import request_animes, AnimeThemesTryLater
+from quiz.lrclib import search_lyrics, LrclibTryLater
 
 
 try:
@@ -306,7 +304,10 @@ class GetUserThemesTask(TaskBase):
             ({
                  "song_id": theme["song"]["id"],
                  "anime_title": theme["anime_title"],
-                 "song_title": theme["song"]["title"]
+                 "song_title": theme["song"]["title"],
+                 "artists": [
+                     artist["name"] for artist in theme["song"]["artists"]
+                 ],
              }, priorities[mal_id])
             for mal_id, themes in results.items()
             for theme in themes
@@ -315,11 +316,11 @@ class GetUserThemesTask(TaskBase):
             GetLyricsTask().add_tasks(lyrics_tasks)
 
 
-MAX_LYRICS_WAITING_TIME = 60 * 60
+LYRICS_NOT_FOUND = "Not found"
 
 
 def find_cached_lyrics(song_id) -> str | None:
-    cache_key = f"lyrics-{song_id}"
+    cache_key = f"lyrics-v2-{song_id}"
 
     return cache.get(cache_key, None)
 
@@ -328,52 +329,28 @@ class GetLyricsTask(TaskBase):
     name = "get_lyrics_task"
 
     def __init__(self):
-        self.waiting_time = 15
         super().__init__()
 
-    def run(self, *, song_id, anime_title, song_title):
-        cache_key = f"lyrics-{song_id}"
+    def run(self, *, song_id, anime_title, song_title, artists=()):
+        cache_key = f"lyrics-v2-{song_id}"
 
         cached_lyrics = find_cached_lyrics(song_id)
         if cached_lyrics is not None:
             return cached_lyrics
 
-        # Less-and-less strict Google queries
-        queries = [
-            f'"{anime_title}" "{song_title}"',
-            f"{anime_title} {song_title}",
-            f'"{song_title}"',
-            song_title
-        ]
+        while True:
+            try:
+                lyrics = search_lyrics(song_title, artists)
+                break
+            except LrclibTryLater as ltl:
+                logger.info(ltl.message())
+                if exit_event.wait(ltl.retry_after):
+                    raise RetryTask()
 
-        def run_query(query: str):
-
-            while not exit_event.is_set():
-                try:
-                    lyrics = animelyrics.search_lyrics(query, lang="jp")
-                except animelyrics.NoLyricsFound:
-                    return None
-                except HTTPError as he:
-                    if he.code == 429:
-                        logger.info("Google hates us now. Waiting for %d secs.", self.waiting_time)
-
-                        if exit_event.wait(self.waiting_time):
-                            raise RetryTask()
-
-                        self.waiting_time = min(
-                            self.waiting_time * 2, MAX_LYRICS_WAITING_TIME
-                        )
-                        continue
-                    raise Exception("Failed to query /lyrics") from he
-
-                self.waiting_time /= 2
-                if self.waiting_time < 1:
-                    self.waiting_time = 1
-                return lyrics
-
-            raise RetryTask()
-
-        lyrics = first(run_query(q) for q in queries) or "Not found"
+        if lyrics is None:
+            # Expire sooner in case LRCLIB gets them in the meantime
+            cache.set(cache_key, LYRICS_NOT_FOUND, 60 * 60 * 24 * 7)
+            return LYRICS_NOT_FOUND
 
         cache.set(cache_key, lyrics, 60 * 60 * 24 * 30)
 
