@@ -24,7 +24,7 @@ urlpatterns = [
     path(
         "robots.txt",
         TemplateView.as_view(
-            template_name="quiz/robots.txt", content_type="type/plain"
+            template_name="quiz/robots.txt", content_type="text/plain"
         ),
     ),
 ]

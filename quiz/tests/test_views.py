@@ -263,3 +263,11 @@ class FallbackTestCase(ViewTestCase):
         self.assertContains(
             response, "Failed to download user przemub from MAL.", status_code=503
         )
+
+
+class RobotsTxtTestCase(TestCase):
+    def test_served_as_plain_text(self):
+        response = self.client.get("/robots.txt")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/plain")
