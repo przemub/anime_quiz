@@ -98,7 +98,7 @@ async function loadNextSong () {
 
   const urlParams = new URLSearchParams(Array.from(new FormData(settingsForm)))
   urlParams.append('player_only', 'yes')
-  const url = window.location.href.split('?')[0] + '?' + urlParams.toString()
+  const url = window.location.pathname + '?' + urlParams.toString()
   let response
   try {
     response = await fetch(url)
