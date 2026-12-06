@@ -301,12 +301,14 @@ function resizeVideo () {
   const player = document.getElementById('player')
   const info = document.getElementById('info')
 
-  player.style.height = (
-    window.innerHeight -
-        nav.offsetHeight -
-        info.offsetHeight -
-        footer.offsetHeight
-  ).toFixed() + 'px'
+  let height = window.innerHeight -
+    nav.offsetHeight -
+    info.offsetHeight -
+    footer.offsetHeight
+  if (player.videoWidth > 0) {
+    height = Math.min(height, player.clientWidth * player.videoHeight / player.videoWidth)
+  }
+  player.style.height = height.toFixed() + 'px'
 }
 
 function addPlayer () {
