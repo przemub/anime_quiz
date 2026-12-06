@@ -1,4 +1,4 @@
-#      Copyright (c) 2021-24 Przemysław Buczkowski
+#      Copyright (c) 2021-26 Przemysław Buczkowski
 #
 #      This file is part of Anime Quiz.
 #
@@ -29,7 +29,7 @@ from django.conf import settings
 from django.core.cache import cache
 from first import first
 
-from quiz.animethemes import request_anime, AnimeThemesTryLater
+from quiz.animethemes import request_animes, AnimeThemesTryLater
 
 
 try:
@@ -64,6 +64,8 @@ class RetryTask(Exception):
 
 class TaskBase:
     name: str
+    # How many queued tasks to take at once and pass to run_batch.
+    batch_size: int = 1
     _current_priority: int
 
     def __init__(self):
@@ -72,6 +74,11 @@ class TaskBase:
 
     def run(self, **kwargs) -> None:
         raise NotImplementedError()
+
+    def run_batch(self, batch: list[tuple[dict, float]]) -> None:
+        """Run a batch of tasks given as (kwargs, priority) pairs."""
+        for kwargs, self._current_priority in batch:
+            self.run(**kwargs)
 
     def after_return(self, **kwargs) -> None:
         pass
@@ -89,6 +96,28 @@ class TaskBase:
         }
         self._client.zadd(self.name, serialized_mapping, lt=True)
 
+    def _pop_batch(self) -> list[tuple[str, float]] | None:
+        """
+        Wait for a task, then take up to batch_size - 1 more if queued.
+        Returns None if asked to exit while waiting.
+        """
+        response = None
+        while response is None and not exit_event.is_set():
+            response = self._client.bzpopmin(self.name, timeout=1)
+
+        if response is None:
+            return None
+        _name, serialized_kwargs, priority = response
+        batch = [(serialized_kwargs, priority)]
+
+        if self.batch_size > 1:
+            batch.extend(
+                (member, score)
+                for member, score
+                in self._client.zpopmin(self.name, self.batch_size - 1)
+            )
+        return batch
+
     def listen_for_tasks(self) -> None:
         logger.info(f"Listening for tasks %s", self.name)
 
@@ -98,70 +127,102 @@ class TaskBase:
                 span.set_attribute("db.connection_string", settings.QUEUE_DB)
                 span.set_attribute("task.name", self.name)
 
-                response = None
-                while response is None and not exit_event.is_set():
-                    response = self._client.bzpopmin(self.name, timeout=1)
-
-                if response is None:
+                serialized_batch = self._pop_batch()
+                if serialized_batch is None:
                     break
-                _name, serialized_kwargs, self._current_priority = response
-                span.set_attribute("task.kwargs", serialized_kwargs)
-                span.set_attribute("task.priority", self._current_priority)
+                span.set_attribute(
+                    "task.kwargs",
+                    [serialized for serialized, _ in serialized_batch]
+                )
+                span.set_attribute(
+                    "task.priority",
+                    min(priority for _, priority in serialized_batch)
+                )
 
-                kwargs = json.loads(serialized_kwargs)
+                batch = [
+                    (json.loads(serialized), priority)
+                    for serialized, priority in serialized_batch
+                ]
+                kwargs_list = [kwargs for kwargs, _ in batch]
+
+                log_extra = {"task_name": self.name, "task_kwargs": kwargs_list}
 
                 logger.info(
-                    f"Executing task %s, kwargs %s, priority %s",
+                    "Executing task %s, batch %s",
                     self.name,
-                    kwargs,
-                    self._current_priority
+                    batch,
+                    extra={
+                        **log_extra,
+                        "task_priorities": [p for _, p in batch],
+                    },
                 )
 
                 try:
-                    self.run(**kwargs)
+                    self.run_batch(batch)
                 except RetryTask:
                     logger.info(
                         "Task %s, kwargs %s is being added back to the queue.",
                         self.name,
-                        kwargs
+                        kwargs_list,
+                        extra=log_extra,
                     )
-                    self.add_tasks([(kwargs, self._current_priority)])
+                    self.add_tasks(batch)
                 except Exception:  # noqa
                     logger.exception(
                         "Failed to execute task %s, kwargs %s!",
                         self.name,
-                        kwargs,
-                        extra={"task_name": self.name, "task_kwargs": kwargs},
+                        kwargs_list,
+                        extra=log_extra,
                     )
                 else:
                     logger.info(
                         "Executed task %s, kwargs %s successfully!",
                         self.name,
-                        kwargs
+                        kwargs_list,
+                        extra=log_extra,
                     )
                 finally:
-                    self.after_return(**kwargs)
+                    for kwargs in kwargs_list:
+                        self.after_return(**kwargs)
 
         logger.info("Finished task %s cleanly.", self.name)
 
 
 class GetUserThemesTask(TaskBase):
     name = "get_user_themes_task"
+    # Bigger batches mean fewer requests, but a longer wait
+    # before a new user gets their first songs.
+    batch_size = 25
 
     def __init__(self):
         super().__init__()
 
-    def run(self, *, mal_id, anime_title):
-        anime_key = f"themes-{mal_id}"
+    def run_batch(self, batch: list[tuple[dict, float]]) -> None:
+        cached = cache.get_many(
+            f"themes-{kwargs['mal_id']}" for kwargs, _ in batch
+        )
 
-        # Check if the anime has not been fetched in the meantime
-        if cache.get(anime_key, None) is not None:
-            logger.debug("%s already fetched", anime_title)
+        # Skip anime fetched in the meantime
+        titles: dict[int, str] = {}
+        priorities: dict[int, float] = {}
+        for kwargs, priority in batch:
+            mal_id = kwargs["mal_id"]
+            if f"themes-{mal_id}" in cached:
+                logger.debug(
+                    "%s already fetched",
+                    kwargs["anime_title"],
+                    extra={"mal_id": mal_id},
+                )
+                continue
+            titles[mal_id] = kwargs["anime_title"]
+            priorities[mal_id] = min(priority, priorities.get(mal_id, priority))
+
+        if not titles:
             return
 
         while True:
             try:
-                result = request_anime(mal_id, anime_title)
+                results = request_animes(titles)
                 break
             except AnimeThemesTryLater as atl:
                 logger.info(atl.message())
@@ -169,21 +230,25 @@ class GetUserThemesTask(TaskBase):
                     raise RetryTask()
 
         # Expire in a month
-        cache.set(
-            anime_key,
-            result,
+        cache.set_many(
+            {
+                f"themes-{mal_id}": themes
+                for mal_id, themes in results.items()
+            },
             60 * 60 * 24 * 30,
-            )
+        )
 
-        if result:
-            GetLyricsTask().add_tasks([
-                ({
-                     "song_id": theme["song"]["id"],
-                     "anime_title": theme["anime_title"],
-                     "song_title": theme["song"]["title"]
-                 }, self._current_priority)
-                for theme in result
-            ])
+        lyrics_tasks = [
+            ({
+                 "song_id": theme["song"]["id"],
+                 "anime_title": theme["anime_title"],
+                 "song_title": theme["song"]["title"]
+             }, priorities[mal_id])
+            for mal_id, themes in results.items()
+            for theme in themes
+        ]
+        if lyrics_tasks:
+            GetLyricsTask().add_tasks(lyrics_tasks)
 
 
 def find_cached_lyrics(song_id) -> str | None:

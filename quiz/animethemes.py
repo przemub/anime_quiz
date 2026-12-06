@@ -96,9 +96,13 @@ class Theme(TypedDict):
     animethemeentries: List[Entry]
 
 
-ANIME_BY_MAL_ID_QUERY = """
-query AnimeByMalId($malId: Int!) {
-  findAnimeByExternalSite(site: MAL, id: [$malId]) {
+# The API refuses more ids in one findAnimeByExternalSite call.
+MAX_BATCH_SIZE = 100
+
+ANIMES_BY_MAL_IDS_QUERY = """
+query AnimesByMalIds($malIds: [Int!]!) {
+  findAnimeByExternalSite(site: MAL, id: $malIds) {
+    resources(site: MAL) { nodes { externalId } }
     animethemes {
       id
       type
@@ -166,17 +170,41 @@ def _convert_theme(theme: dict, anime_title: str) -> Optional[Theme]:
     }
 
 
-def request_anime(mal_id: int, title: str) -> list[Theme]:
-    """Returns the themes of the anime with the given MAL id."""
+def request_animes(animes: Dict[int, str]) -> Dict[int, List[Theme]]:
+    """
+    Returns the themes of anime with the given MAL ids, in one request.
 
-    animes = _query_api(ANIME_BY_MAL_ID_QUERY, {"malId": mal_id})[
+    :param animes: Mapping of MAL ids to anime titles, at most MAX_BATCH_SIZE.
+    :return: Mapping of every given MAL id to its themes.
+        Anime missing from animethemes.moe map to an empty list.
+    """
+    if len(animes) > MAX_BATCH_SIZE:
+        raise ValueError(
+            f"At most {MAX_BATCH_SIZE} anime can be requested at once."
+        )
+
+    found = _query_api(ANIMES_BY_MAL_IDS_QUERY, {"malIds": list(animes)})[
         "findAnimeByExternalSite"
     ]
-    if not animes:
-        return []
 
-    return [
-        converted
-        for theme in animes[0]["animethemes"]
-        if (converted := _convert_theme(theme, title)) is not None
-    ]
+    result: Dict[int, List[Theme]] = {mal_id: [] for mal_id in animes}
+    matched = set()
+    for anime in found:
+        for resource in anime["resources"]["nodes"]:
+            mal_id = resource["externalId"]
+            if mal_id not in animes or mal_id in matched:
+                continue
+            matched.add(mal_id)
+            result[mal_id] = [
+                converted
+                for theme in anime["animethemes"]
+                if (converted := _convert_theme(theme, animes[mal_id]))
+                is not None
+            ]
+
+    return result
+
+
+def request_anime(mal_id: int, title: str) -> List[Theme]:
+    """Returns the themes of the anime with the given MAL id."""
+    return request_animes({mal_id: title})[mal_id]
