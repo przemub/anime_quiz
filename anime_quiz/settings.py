@@ -176,4 +176,4 @@ if "QUIZ_BUGSNAG" in os.environ:
     MIDDLEWARE.append("bugsnag.django.middleware.BugsnagMiddleware")
 
 # Redis database used as a queue for tasks.
-QUEUE_DB = "redis://redis:6379/1"
+QUEUE_DB = os.getenv("QUEUE_DB", "redis://redis:6379/1")

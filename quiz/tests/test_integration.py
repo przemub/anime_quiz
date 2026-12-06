@@ -14,10 +14,16 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+import threading
+import time
 from unittest import mock
 
+import redis
+from django.conf import settings
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 
+from quiz import animethemes, tasks
 from quiz.animethemes import request_anime
 from quiz.views import UserThemesView, TaskStatus
 from quiz.tests.helpers import make_mal_theme
@@ -107,4 +113,98 @@ class AnimeThemesMoeTestCase(TestCase):
                 "Sky Clad no Kansokusha",
                 "Another Heaven",
             ],
+        )
+
+
+class IntegrationTestGetUserThemesTask(tasks.GetUserThemesTask):
+    """Uses its own queue, so a real one is never touched."""
+
+    name = "test_get_user_themes_task"
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache"
+        }
+    }
+)
+class ThemesWorkerTestCase(TestCase):
+    """
+    Run a real theme worker against Redis from settings.QUEUE_DB
+    and animethemes.moe. Skipped if that Redis is unreachable.
+    """
+
+    def setUp(self):
+        try:
+            redis.from_url(
+                settings.QUEUE_DB, socket_connect_timeout=1
+            ).ping()
+        except redis.exceptions.ConnectionError:
+            self.skipTest(f"Redis at {settings.QUEUE_DB} is unreachable")
+
+        cache.clear()
+        self.task = IntegrationTestGetUserThemesTask()
+        self.task._client.delete(self.task.name)
+
+    def tearDown(self):
+        tasks.exit_event.clear()
+        self.task._client.delete(self.task.name)
+
+    @mock.patch("quiz.tasks.GetLyricsTask.add_tasks")
+    @mock.patch(
+        "quiz.tasks.request_animes", wraps=animethemes.request_animes
+    )
+    def test_worker_fetches_queued_anime_in_one_batch(
+        self, request_animes, add_lyrics_tasks
+    ):
+        animes = {
+            9253: "Steins;Gate",
+            1535: "Death Note",
+            999999999: "Not in animethemes.moe",
+        }
+        self.task.add_tasks([
+            ({"mal_id": mal_id, "anime_title": title}, priority)
+            for priority, (mal_id, title) in enumerate(animes.items())
+        ])
+
+        worker = threading.Thread(target=self.task.listen_for_tasks)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and len(
+                cache.get_many(f"themes-{mal_id}" for mal_id in animes)
+            ) < len(animes):
+                time.sleep(0.1)
+        finally:
+            tasks.exit_event.set()
+            worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive())
+        request_animes.assert_called_once()
+        self.assertEqual(self.task._client.zcard(self.task.name), 0)
+
+        steins_gate = cache.get("themes-9253")
+        self.assertEqual(
+            [theme["song"]["title"] for theme in steins_gate][0],
+            "Hacking to the Gate",
+        )
+        self.assertEqual(
+            {theme["anime_title"] for theme in steins_gate}, {"Steins;Gate"}
+        )
+        self.assertTrue(cache.get("themes-1535"))
+        self.assertEqual(cache.get("themes-999999999"), [])
+
+        lyrics_tasks = add_lyrics_tasks.call_args.args[0]
+        self.assertEqual(
+            len(lyrics_tasks),
+            len(steins_gate) + len(cache.get("themes-1535")),
+        )
+        self.assertIn(
+            ({
+                "song_id": steins_gate[0]["song"]["id"],
+                "anime_title": "Steins;Gate",
+                "song_title": "Hacking to the Gate",
+            }, 0.0),
+            lyrics_tasks,
         )
