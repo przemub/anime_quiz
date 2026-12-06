@@ -21,7 +21,7 @@ from unittest import mock
 from django.test import TestCase, override_settings
 
 from quiz.mal import MyanimelistException
-from quiz.views import UserThemesView
+from quiz.views import TaskStatus, UserThemesView
 from quiz.tests.helpers import make_theme
 
 
@@ -297,3 +297,36 @@ class RobotsTxtTestCase(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "text/plain")
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+)
+class HealthViewTestCase(TestCase):
+    def head(self, side_effect=None):
+        with mock.patch.object(
+            UserThemesView, "_get_user_themes", side_effect=side_effect
+        ) as get_user_themes:
+            response = self.client.head("/healthz")
+        return response, get_user_themes
+
+    def test_warms_fallback_list(self):
+        response, get_user_themes = self.head()
+
+        self.assertEqual(response.status_code, 200)
+        get_user_themes.assert_called_once_with("przemub", [1, 2])
+        self.assertNotIn("sessionid", response.cookies)
+
+    def test_healthy_while_fallback_list_is_not_ready(self):
+        for error in (
+            TaskStatus("User przemub has been enqueued just now."),
+            MyanimelistException("Failed to download user przemub from MAL."),
+        ):
+            response, _ = self.head(side_effect=error)
+            self.assertEqual(response.status_code, 200)
+
+    def test_unhealthy_without_cache(self):
+        self.client.raise_request_exception = False
+        response, _ = self.head(side_effect=ConnectionError("Redis is down"))
+        self.assertEqual(response.status_code, 500)
+

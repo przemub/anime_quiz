@@ -342,3 +342,20 @@ class UserThemesView(View):
         }
 
         return render(request, "quiz/quiz.html", context)
+
+
+class HealthView(View):
+    """Health check that also keeps the fallback list in the cache.
+
+    Fetching przemub's list on every check means it is refreshed soon
+    after it expires, so users rarely hit a 503 waiting for it. Failing
+    to get it does not make the app unhealthy, but Redis being down does.
+    """
+
+    def get(self, request):
+        try:
+            UserThemesView._get_user_themes("przemub", [1, 2])
+        except (TaskStatus, MyanimelistException) as e:
+            logger.info("Fallback list not ready: %s", e)
+
+        return HttpResponse("OK", content_type="text/plain")
