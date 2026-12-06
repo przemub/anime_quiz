@@ -186,6 +186,31 @@ function saveSettings () {
   localStorage.setItem('settings_saved', 'true')
 }
 
+async function voteForLyrics (event) {
+  const form = event.target.closest('form.lyrics-vote-form')
+  if (form === null) { return }
+  event.preventDefault()
+
+  const button = form.querySelector('button')
+  button.disabled = true
+
+  let response
+  try {
+    response = await fetch(form.action, { method: 'POST', body: new FormData(form) })
+  } catch (error) {
+    console.error(error)
+    button.disabled = false
+    return
+  }
+  if (!response.ok) {
+    console.error(`Voting for lyrics failed with ${response.status}`)
+    button.disabled = false
+    return
+  }
+
+  document.getElementById('lyrics').innerHTML = await response.text()
+}
+
 function initializePage () {
   const lyricsTab = document.getElementById('lyrics-tab')
   const settingsTab = document.getElementById('settings-tab')
@@ -218,6 +243,8 @@ function initializePage () {
     player.volume = parseFloat(volumeRange.value)
     localStorage.setItem('volume', volumeRange.value)
   })
+
+  document.addEventListener('submit', voteForLyrics)
 
   initResultsSaving()
   initRemRamImageHiding()

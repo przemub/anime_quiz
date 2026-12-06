@@ -27,7 +27,8 @@ from django.conf import settings
 from django.core.cache import cache
 
 from quiz.animethemes import request_animes, AnimeThemesTryLater
-from quiz.lrclib import search_lyrics, LrclibTryLater
+from quiz.lrclib import search_candidates, LrclibTryLater
+from quiz.lyrics import cache_candidates, find_cached_candidates
 
 
 try:
@@ -316,15 +317,6 @@ class GetUserThemesTask(TaskBase):
             GetLyricsTask().add_tasks(lyrics_tasks)
 
 
-LYRICS_NOT_FOUND = "Not found"
-
-
-def find_cached_lyrics(song_id) -> str | None:
-    cache_key = f"lyrics-v2-{song_id}"
-
-    return cache.get(cache_key, None)
-
-
 class GetLyricsTask(TaskBase):
     name = "get_lyrics_task"
 
@@ -332,29 +324,19 @@ class GetLyricsTask(TaskBase):
         super().__init__()
 
     def run(self, *, song_id, anime_title, song_title, artists=()):
-        cache_key = f"lyrics-v2-{song_id}"
-
-        cached_lyrics = find_cached_lyrics(song_id)
-        if cached_lyrics is not None:
-            return cached_lyrics
+        if find_cached_candidates(song_id) is not None:
+            return
 
         while True:
             try:
-                lyrics = search_lyrics(song_title, artists)
+                candidates = search_candidates(song_title, artists)
                 break
             except LrclibTryLater as ltl:
                 logger.info(ltl.message())
                 if exit_event.wait(ltl.retry_after):
                     raise RetryTask()
 
-        if lyrics is None:
-            # Expire sooner in case LRCLIB gets them in the meantime
-            cache.set(cache_key, LYRICS_NOT_FOUND, 60 * 60 * 24 * 7)
-            return LYRICS_NOT_FOUND
-
-        cache.set(cache_key, lyrics, 60 * 60 * 24 * 30)
-
-        return lyrics
+        cache_candidates(song_id, candidates)
 
 
 def listen_for_tasks() -> None:

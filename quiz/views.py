@@ -19,13 +19,20 @@ import random as random_module
 import re
 
 from django.core.cache import cache
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import render
 from django.utils.html import format_html
 from django.views.generic.base import View
 
 from .mal import get_raw_mal, filter_mal, MyanimelistException
-from .tasks import GetUserThemesTask, find_cached_lyrics
+from .lyrics import (
+    LYRICS_NOT_FOUND,
+    choose,
+    find_cached_candidates,
+    get_votes,
+    vote,
+)
+from .tasks import GetUserThemesTask
 
 random = random_module.SystemRandom()
 logger = logging.getLogger(__name__)
@@ -63,6 +70,34 @@ def parse_users(raw_users: list[str]) -> tuple[list[str], list[str]]:
         users = users[:MAX_USERS]
 
     return users, alerts
+
+
+def lyrics_context(song_id: int, session) -> dict:
+    """Context of the lyrics pane: the chosen lyrics and all candidates."""
+    candidates = find_cached_candidates(song_id)
+    if candidates is None:
+        return {"song_id": song_id, "lyrics": "Not found yet", "candidates": []}
+
+    votes = get_votes(song_id) if len(candidates) > 1 else {}
+    chosen = choose(candidates, votes)
+    own_vote = session.get("lyrics_votes", {}).get(str(song_id))
+    return {
+        "song_id": song_id,
+        "lyrics": chosen["lyrics"] if chosen else LYRICS_NOT_FOUND,
+        "lyrics_id": chosen["id"] if chosen else None,
+        "candidates": [
+            {
+                **candidate,
+                "preview": [
+                    line for line in candidate["lyrics"].splitlines() if line.strip()
+                ][:3],
+                "votes": votes.get(candidate["id"], 0),
+                "chosen": candidate is chosen,
+                "own_vote": candidate["id"] == own_vote,
+            }
+            for candidate in candidates
+        ],
+    }
 
 
 class UserThemesView(View):
@@ -351,8 +386,6 @@ class UserThemesView(View):
             random.choice(theme["animethemeentries"])["videos"]
         )["link"].replace("staging.", "")
 
-        lyrics = find_cached_lyrics(song_id=theme["song"]["id"]) or "Not found yet"
-
         context = {
             "url": url,
             "theme": theme,
@@ -366,7 +399,7 @@ class UserThemesView(View):
             "nsfw": nsfw,
             "karaoke": karaoke,
             "statuses": statuses,
-            "lyrics": lyrics,
+            **lyrics_context(theme["song"]["id"], request.session),
             "all_statuses": self.ALL_STATUSES,
             "alerts": alerts,
             "send_just_player": send_just_player,
@@ -374,6 +407,40 @@ class UserThemesView(View):
         }
 
         return render(request, "quiz/quiz.html", context)
+
+
+class LyricsVoteView(View):
+    """Vote for one of the lyrics candidates of a song."""
+
+    def post(self, request, song_id: int):
+        candidates = find_cached_candidates(song_id) or []
+        try:
+            lrclib_id = int(request.POST.get("candidate", ""))
+        except ValueError:
+            return HttpResponseBadRequest("Invalid candidate.")
+        if lrclib_id not in (c["id"] for c in candidates):
+            return HttpResponseBadRequest("Unknown candidate.")
+
+        own_votes = request.session.get("lyrics_votes", {})
+        previous_id = own_votes.get(str(song_id))
+        vote(song_id, lrclib_id, previous_id)
+        own_votes[str(song_id)] = lrclib_id
+        request.session["lyrics_votes"] = own_votes
+
+        logger.info(
+            "Lyrics vote",
+            extra={
+                "song_id": song_id,
+                "lrclib_id": lrclib_id,
+                "previous_id": previous_id,
+            },
+        )
+
+        return render(
+            request,
+            "quiz/lyrics_pane.html",
+            {**lyrics_context(song_id, request.session), "revealed": True},
+        )
 
 
 class HealthView(View):

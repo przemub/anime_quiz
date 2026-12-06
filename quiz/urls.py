@@ -17,11 +17,12 @@
 from django.urls import path
 from django.views.generic.base import TemplateView
 
-from quiz.views import HealthView, UserThemesView
+from quiz.views import HealthView, LyricsVoteView, UserThemesView
 
 urlpatterns = [
     path("", UserThemesView.as_view()),
     path("healthz", HealthView.as_view()),
+    path("lyrics/<int:song_id>/vote", LyricsVoteView.as_view(), name="lyrics_vote"),
     path(
         "robots.txt",
         TemplateView.as_view(

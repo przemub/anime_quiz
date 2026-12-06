@@ -29,16 +29,15 @@ from quiz.animethemes import (
     request_animes,
 )
 from quiz.lrclib import LrclibTryLater
+from quiz.lyrics import cache_candidates, find_cached_candidates
 from quiz.tasks import (
     ATTEMPTS_KEY,
     FAILURE_DELAY,
-    LYRICS_NOT_FOUND,
     MAX_ATTEMPTS,
     GetLyricsTask,
     GetUserThemesTask,
     RetryTask,
     TaskBase,
-    find_cached_lyrics,
 )
 
 
@@ -263,38 +262,51 @@ class GetLyricsTaskTestCase(SimpleTestCase):
     def setUp(self):
         cache.clear()
 
-    @mock.patch("quiz.tasks.search_lyrics")
-    def test_caches_plain_text(self, search_lyrics):
-        search_lyrics.return_value = "first line\nsecond <line>"
+    @mock.patch("quiz.tasks.search_candidates")
+    def test_caches_candidates(self, search_candidates):
+        candidates = [
+            {"id": 7, "track": "Song", "artist": "Artist", "lyrics": "first\nsecond"}
+        ]
+        search_candidates.return_value = candidates
 
         GetLyricsTask().run(
             song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
         )
 
-        search_lyrics.assert_called_once_with("Song", ["Artist"])
-        self.assertEqual(find_cached_lyrics(1), "first line\nsecond <line>")
+        search_candidates.assert_called_once_with("Song", ["Artist"])
+        self.assertEqual(find_cached_candidates(1), candidates)
 
-    @mock.patch("quiz.tasks.search_lyrics")
-    def test_caches_not_found(self, search_lyrics):
-        search_lyrics.return_value = None
+    @mock.patch("quiz.tasks.search_candidates")
+    def test_caches_not_found(self, search_candidates):
+        search_candidates.return_value = []
 
         GetLyricsTask().run(
             song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
         )
 
-        self.assertEqual(find_cached_lyrics(1), LYRICS_NOT_FOUND)
+        self.assertEqual(find_cached_candidates(1), [])
+
+    @mock.patch("quiz.tasks.search_candidates")
+    def test_skips_songs_already_searched(self, search_candidates):
+        cache_candidates(1, [])
+
+        GetLyricsTask().run(
+            song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
+        )
+
+        search_candidates.assert_not_called()
 
     def test_ignores_lyrics_cached_from_animelyrics(self):
         """Lyrics from animelyrics, cached with <br> for newlines, are not read."""
         cache.set("lyrics-1", "first line<br>second line")
 
-        self.assertIsNone(find_cached_lyrics(1))
+        self.assertIsNone(find_cached_candidates(1))
 
-    @mock.patch("quiz.tasks.search_lyrics")
+    @mock.patch("quiz.tasks.search_candidates")
     @mock.patch("quiz.tasks.exit_event")
-    def test_exiting_retries_instead_of_caching(self, exit_event, search_lyrics):
+    def test_exiting_retries_instead_of_caching(self, exit_event, search_candidates):
         """Shutting down while throttled hands the task back, caching nothing."""
-        search_lyrics.side_effect = LrclibTryLater(429)
+        search_candidates.side_effect = LrclibTryLater(429)
         exit_event.wait.return_value = True
 
         with self.assertRaises(RetryTask):
@@ -302,7 +314,7 @@ class GetLyricsTaskTestCase(SimpleTestCase):
                 song_id=1, anime_title="One", song_title="Song", artists=["Artist"]
             )
 
-        self.assertIsNone(find_cached_lyrics(1))
+        self.assertIsNone(find_cached_candidates(1))
 
 
 class PopBatchTestCase(SimpleTestCase):

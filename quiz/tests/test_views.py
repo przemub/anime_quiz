@@ -18,7 +18,7 @@ from collections import Counter
 from html.parser import HTMLParser
 from unittest import mock
 
-from django.test import SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, override_settings
 
 from quiz.mal import MyanimelistException
 from quiz.views import (
@@ -28,7 +28,13 @@ from quiz.views import (
     UserThemesView,
     parse_users,
 )
-from quiz.tests.helpers import make_theme
+from quiz.lyrics import cache_candidates
+from quiz.tests.helpers import (
+    fake_votes_db,
+    make_candidate,
+    make_theme,
+    needs_fakeredis,
+)
 
 
 class ChooseThemeTestCase(SimpleTestCase):
@@ -203,12 +209,14 @@ def _playable_theme(id, type="OP"):
 class ViewTestCase(SimpleTestCase):
     """Requests the quiz view with _get_user_themes mocked out."""
 
-    def get(self, get_user_themes, params, lyrics=None):
+    def get(self, get_user_themes, params, lyrics=None, candidates=None):
+        if lyrics is not None:
+            candidates = [make_candidate(1, lyrics)]
         with mock.patch.object(
             UserThemesView,
             "_get_user_themes",
             staticmethod(get_user_themes),
-        ), mock.patch("quiz.views.find_cached_lyrics", return_value=lyrics):
+        ), mock.patch("quiz.views.find_cached_candidates", return_value=candidates):
             return self.client.get("/", params)
 
 
@@ -289,6 +297,111 @@ class LyricsEscapingTestCase(ViewTestCase):
         self.assertContains(
             response, "&lt;b&gt;love&lt;/b&gt; &lt;3<br>second line"
         )
+
+
+@needs_fakeredis
+class LyricsVoteTestCase(ViewTestCase):
+    """Users vote for the right lyrics among the candidates of a song."""
+
+    CANDIDATES = [
+        make_candidate(10, "ours"),
+        make_candidate(20, "theirs", track="<i>Song</i>"),
+    ]
+
+    def setUp(self):
+        patcher = fake_votes_db()
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cache_candidates(1, self.CANDIDATES)
+
+    def vote(self, candidate):
+        return self.client.post("/lyrics/1/vote", {"candidate": candidate})
+
+    def quiz_page(self):
+        return self.get(
+            lambda _user, _statuses: [_playable_theme(1)],
+            {"user": "someone"},
+            candidates=self.CANDIDATES,
+        )
+
+    def test_page_offers_other_candidates(self):
+        response = self.quiz_page()
+
+        self.assertContains(response, "Other candidates?")
+        self.assertContains(response, 'action="/lyrics/1/vote"')
+        self.assertContains(response, "&lt;i&gt;Song&lt;/i&gt;")
+
+    def test_links_to_shown_lyrics(self):
+        self.vote(20)
+
+        response = self.quiz_page()
+
+        self.assertContains(response, 'href="https://lrclib.net/tracks/20"')
+
+    def test_links_to_lrclib_without_lyrics(self):
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1)],
+            {"user": "someone"},
+            candidates=[],
+        )
+
+        self.assertContains(response, 'href="https://lrclib.net/"')
+
+    def test_single_candidate_is_not_votable(self):
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1)],
+            {"user": "someone"},
+            lyrics="ours",
+        )
+
+        self.assertNotContains(response, "Other candidates?")
+
+    def test_vote_changes_lyrics(self):
+        response = self.vote(20)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your vote")
+        self.assertIn("theirs", response.context["lyrics"])
+
+    def test_vote_moves_within_session(self):
+        """The next vote of the same user replaces theirs."""
+        self.vote(20)
+        response = self.vote(10)
+
+        self.assertEqual(response.context["lyrics"], "ours")
+        self.assertEqual(
+            [c["votes"] for c in response.context["candidates"]], [1, 0]
+        )
+
+    def test_tie_restores_automatic_pick(self):
+        self.vote(20)
+        self.client.cookies.clear()
+
+        response = self.vote(10)
+
+        self.assertEqual(response.context["lyrics"], "ours")
+
+    def test_page_shows_voted_lyrics(self):
+        self.vote(20)
+
+        response = self.quiz_page()
+
+        self.assertContains(response, "theirs")
+        self.assertEqual(response.context["lyrics"], "theirs")
+
+    def test_unknown_candidate(self):
+        self.assertEqual(self.vote(99).status_code, 400)
+        self.assertEqual(self.vote("x").status_code, 400)
+
+    def test_song_not_searched_yet(self):
+        response = self.client.post("/lyrics/2/vote", {"candidate": 10})
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_requires_csrf_token(self):
+        self.client = Client(enforce_csrf_checks=True)
+
+        self.assertEqual(self.vote(20).status_code, 403)
 
 
 class _IdCollector(HTMLParser):

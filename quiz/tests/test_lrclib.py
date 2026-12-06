@@ -14,9 +14,12 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+import itertools
 from unittest import TestCase, mock
 
-from quiz.lrclib import search_lyrics, LrclibTryLater
+from quiz.lrclib import MAX_CANDIDATES, LrclibTryLater, search_candidates
+
+_ids = itertools.count(1)
 
 
 def make_response(status_code=200, json=None, headers=None):
@@ -27,11 +30,18 @@ def make_response(status_code=200, json=None, headers=None):
 
 def make_result(lyrics, track="Gurenge", artist="LiSA", instrumental=False):
     return {
+        "id": next(_ids),
         "trackName": track,
         "artistName": artist,
         "plainLyrics": lyrics,
         "instrumental": instrumental,
     }
+
+
+def search_lyrics(song_title, artists):
+    """Lyrics of the best candidate, or None."""
+    candidates = search_candidates(song_title, artists)
+    return candidates[0]["lyrics"] if candidates else None
 
 
 @mock.patch("quiz.lrclib.SESSION.get")
@@ -223,6 +233,55 @@ class SearchLyricsTestCase(TestCase):
         """Without artists, nothing is queried to avoid wrong matches."""
         self.assertIsNone(search_lyrics("Gurenge", []))
         get.assert_not_called()
+
+    def test_lists_other_candidates_best_first(self, get):
+        """Every distinct matching entry is offered, ranked."""
+        english = make_result(
+            "Couldn't beat her smile; it stirred up all the media", "Idol", "YOASOBI"
+        )
+        kanji = make_result("無敵の笑顔で荒らすメディア", "Idol", "YOASOBI")
+        get.return_value = make_response(json=[english, kanji])
+
+        self.assertEqual(
+            search_candidates("Idol", ["YOASOBI"]),
+            [
+                {
+                    "id": kanji["id"],
+                    "track": "Idol",
+                    "artist": "YOASOBI",
+                    "lyrics": "無敵の笑顔で荒らすメディア",
+                },
+                {
+                    "id": english["id"],
+                    "track": "Idol",
+                    "artist": "YOASOBI",
+                    "lyrics": "Couldn't beat her smile; it stirred up all the media",
+                },
+            ],
+        )
+
+    def test_lists_same_lyrics_once(self, get):
+        """Entries with the same lyrics are offered once, the best ranked one."""
+        first = make_result("Lyrics", "Gurenge")
+        get.return_value = make_response(json=[
+            first,
+            make_result("Lyrics", "Gurenge (TV Size)"),
+        ])
+
+        self.assertEqual(
+            [c["id"] for c in search_candidates("Gurenge", ["LiSA"])],
+            [first["id"]],
+        )
+
+    def test_caps_candidates(self, get):
+        """At most MAX_CANDIDATES entries are offered."""
+        get.return_value = make_response(json=[
+            make_result(f"Lyrics number {i}") for i in range(MAX_CANDIDATES + 3)
+        ])
+
+        self.assertEqual(
+            len(search_candidates("Gurenge", ["LiSA"])), MAX_CANDIDATES
+        )
 
     def test_throttled(self, get):
         """429 is reported with the server's Retry-After."""

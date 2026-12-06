@@ -1,0 +1,39 @@
+                <div id="lyrics-text"{% if not revealed %} style="display: none;"{% endif %}>
+{% if candidates|length > 1 %}
+                    <div class="mb-3">
+                        <a class="small" data-bs-toggle="collapse" href="#lyrics-candidates" role="button" aria-expanded="{{ revealed|yesno:'true,false' }}" aria-controls="lyrics-candidates">Other candidates?</a>
+                        <div class="collapse{% if revealed %} show{% endif %}" id="lyrics-candidates">
+                            <ul class="list-group mt-2">
+{% for candidate in candidates %}
+                                <li class="list-group-item small">
+                                    <div class="fw-semibold">{{ candidate.track }} – {{ candidate.artist }}</div>
+                                    <div class="text-body-secondary">{% for line in candidate.preview %}{{ line }}<br>{% endfor %}&mldr;</div>
+                                    <div class="mt-1">
+{% if candidate.chosen %}
+                                        <span class="badge text-bg-primary">Shown</span>
+{% else %}
+                                        <form class="lyrics-vote-form d-inline" method="post" action="{% url 'lyrics_vote' song_id %}">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="candidate" value="{{ candidate.id }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-primary py-0">Use these</button>
+                                        </form>
+{% endif %}
+{% if candidate.own_vote %}
+                                        <span class="badge text-bg-secondary">Your vote</span>
+{% endif %}
+                                        <span class="text-body-secondary ms-1">{{ candidate.votes }} vote{{ candidate.votes|pluralize }}</span>
+                                    </div>
+                                </li>
+{% endfor %}
+                            </ul>
+                        </div>
+                    </div>
+{% endif %}
+                    {{ lyrics|linebreaksbr }}
+                </div>
+                <div id="lyrics-hidden"{% if revealed %} style="display: none;"{% endif %}>
+                    Hidden!
+                </div>
+
+                <br><br>
+                From <a href="https://lrclib.net/{% if lyrics_id %}tracks/{{ lyrics_id }}{% endif %}">LRCLIB</a>.

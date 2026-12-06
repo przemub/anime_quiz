@@ -14,7 +14,29 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+import unittest
+from unittest import mock
+
 from quiz.animethemes import Theme
+
+try:
+    import fakeredis
+except ImportError:
+    fakeredis = None
+
+needs_fakeredis = unittest.skipIf(fakeredis is None, "fakeredis is not installed")
+
+
+def fake_votes_db():
+    """Patch the votes database with an empty in-memory one."""
+    return mock.patch(
+        "quiz.lyrics.votes_client",
+        return_value=fakeredis.FakeRedis(decode_responses=True),
+    )
+
+
+def make_candidate(id: int, lyrics: str = "Lyrics", track="Song", artist="Artist"):
+    return {"id": id, "track": track, "artist": artist, "lyrics": lyrics}
 
 
 def make_mal_theme(mal_id: int, anime_title: str) -> dict:

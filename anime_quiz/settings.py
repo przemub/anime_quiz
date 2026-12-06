@@ -143,3 +143,6 @@ if "QUIZ_BUGSNAG" in os.environ:
 
 # Redis database used as a queue for tasks.
 QUEUE_DB = os.getenv("QUEUE_DB", "redis://redis:6379/1")
+
+# Redis database for users' votes on lyrics. Unlike the cache, it must persist.
+VOTES_DB = os.getenv("VOTES_DB", "redis://redis:6379/3")

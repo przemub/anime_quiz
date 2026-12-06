@@ -19,7 +19,7 @@ import difflib
 import functools
 import re
 import unicodedata
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, TypedDict
 
 import pykakasi
 import requests
@@ -202,10 +202,22 @@ def _lyrics_key(lyrics: str) -> str:
     return "".join(lyrics.split())[:40].casefold()
 
 
-def search_lyrics(song_title: str, artists: Iterable[str]) -> Optional[str]:
+# How many of the matching entries to offer users to choose from.
+MAX_CANDIDATES = 5
+
+
+class Candidate(TypedDict):
+    id: int
+    track: str
+    artist: str
+    lyrics: str
+
+
+def search_candidates(song_title: str, artists: Iterable[str]) -> List[Candidate]:
     """
-    Find plain lyrics of the song.
+    Find entries with plain lyrics of the song, best first.
     Romaji is preferred over kanji/kana, which are preferred over English.
+    Entries with the same lyrics are listed once.
 
     A result is only accepted when its track name matches the song title,
     as free-text search also matches album names - e.g. a B-side
@@ -215,7 +227,7 @@ def search_lyrics(song_title: str, artists: Iterable[str]) -> Optional[str]:
     """
     artists = list(artists)
     if not song_title or not artists:
-        return None
+        return []
 
     # (params, whether the artist of the results needs checking)
     queries = [
@@ -243,8 +255,7 @@ def search_lyrics(song_title: str, artists: Iterable[str]) -> Optional[str]:
             agreement = collections.Counter(
                 _lyrics_key(r["plainLyrics"]) for r in results
             )
-            best = max(
-                results,
+            results.sort(
                 key=lambda r: (
                     # Close enough titles are equally good,
                     # e.g. "Again" and "again (TV Size)".
@@ -255,7 +266,21 @@ def search_lyrics(song_title: str, artists: Iterable[str]) -> Optional[str]:
                     _lyrics_rank(r["plainLyrics"]),
                     _title_similarity(r["trackName"], song_title),
                 ),
+                reverse=True,
             )
-            return best["plainLyrics"]
+            candidates: List[Candidate] = []
+            seen = set()
+            for r in results:
+                key = _lyrics_key(r["plainLyrics"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                candidates.append({
+                    "id": r["id"],
+                    "track": r["trackName"],
+                    "artist": r.get("artistName") or "",
+                    "lyrics": r["plainLyrics"],
+                })
+            return candidates[:MAX_CANDIDATES]
 
-    return None
+    return []
