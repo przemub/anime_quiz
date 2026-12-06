@@ -21,7 +21,13 @@ from unittest import mock
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from quiz.mal import MyanimelistException
-from quiz.views import MAX_USERS, TaskStatus, UserThemesView, parse_users
+from quiz.views import (
+    MAX_LAST_CHOSEN,
+    MAX_USERS,
+    TaskStatus,
+    UserThemesView,
+    parse_users,
+)
 from quiz.tests.helpers import make_theme
 
 
@@ -254,6 +260,20 @@ class ParseUsersTestCase(SimpleTestCase):
 
         self.assertEqual(users, [f"user{i}" for i in range(MAX_USERS)])
         self.assertEqual(alerts, [f"Only the first {MAX_USERS} MAL lists are used."])
+
+
+class LastChosenTestCase(ViewTestCase):
+    def test_keeps_only_most_recent(self):
+        session = self.client.session
+        session["last_chosen"] = list(range(1000, 1000 + MAX_LAST_CHOSEN + 50))
+        session.save()
+
+        self.get(lambda _user, _statuses: [_playable_theme(1)], {"user": "someone"})
+
+        last_chosen = self.client.session["last_chosen"]
+        self.assertEqual(len(last_chosen), MAX_LAST_CHOSEN)
+        self.assertEqual(last_chosen[-1], 1)
+        self.assertEqual(last_chosen[0], 1000 + 51)
 
 
 class LyricsEscapingTestCase(ViewTestCase):

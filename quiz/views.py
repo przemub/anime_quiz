@@ -37,6 +37,8 @@ class TaskStatus(Exception):
 
 MAL_USERNAME = re.compile(r"[a-z0-9_-]{2,16}")
 MAX_USERS = 10
+# Enough to avoid repeats in lists of up to twice as many themes.
+MAX_LAST_CHOSEN = 1000
 
 
 def parse_users(raw_users: list[str]) -> tuple[list[str], list[str]]:
@@ -341,7 +343,7 @@ class UserThemesView(View):
         request._quiz_context["themes_count"] = len(themes)
         request._quiz_context["last_chosen_count"] = len(last_chosen)
         theme = self._choose_theme(themes, last_chosen)
-        request.session["last_chosen"] = last_chosen
+        request.session["last_chosen"] = last_chosen[-MAX_LAST_CHOSEN:]
 
         # Get a random version of the theme
         url = random.choice(
