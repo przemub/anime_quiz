@@ -31,6 +31,7 @@ dependencies = [
     "Django~=5.2.18",
     "django-redis~=5.4.0",
     "django-structlog~=11.0.0",
+    "pykakasi~=2.3.0",
     "redis[hiredis]~=5.2.0",
     "requests~=2.32.3",
     "structlog~=26.1.0",
