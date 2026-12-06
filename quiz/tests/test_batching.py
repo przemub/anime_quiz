@@ -14,13 +14,20 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from unittest import mock
 
+import requests
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from quiz import animethemes
-from quiz.animethemes import AnimeThemesThrottled, request_animes
+from quiz.animethemes import (
+    AnimeThemesThrottled,
+    AnimeThemesUnreachable,
+    request_animes,
+)
 from quiz.tasks import GetUserThemesTask, RetryTask
 
 
@@ -54,6 +61,51 @@ def make_graphql_anime(mal_id: int, theme_id: int) -> dict:
             }
         ],
     }
+
+
+def _response(status_code: int, headers=None) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status_code
+    response.headers.update(headers or {})
+    response._content = b'{"data": {}}'
+    return response
+
+
+@mock.patch("quiz.animethemes.SESSION.post")
+class QueryApiTestCase(SimpleTestCase):
+    """Network failures and throttling must be retryable, not fatal."""
+
+    def test_sends_timeout(self, post):
+        post.return_value = _response(200)
+        animethemes._query_api("query", {})
+        self.assertEqual(post.call_args.kwargs["timeout"], animethemes.TIMEOUT)
+
+    def test_network_errors_are_retryable(self, post):
+        for error in (requests.ConnectionError(), requests.ReadTimeout()):
+            post.side_effect = error
+            with self.assertRaises(AnimeThemesUnreachable):
+                animethemes._query_api("query", {})
+
+    def test_retry_after_seconds(self, post):
+        post.return_value = _response(429, {"Retry-After": "12"})
+        with self.assertRaises(AnimeThemesThrottled) as cm:
+            animethemes._query_api("query", {})
+        self.assertEqual(cm.exception.retry_after, 12)
+
+    def test_retry_after_http_date(self, post):
+        retry_at = datetime.now(timezone.utc) + timedelta(seconds=120)
+        post.return_value = _response(
+            429, {"Retry-After": format_datetime(retry_at, usegmt=True)}
+        )
+        with self.assertRaises(AnimeThemesThrottled) as cm:
+            animethemes._query_api("query", {})
+        self.assertAlmostEqual(cm.exception.retry_after, 120, delta=2)
+
+    def test_retry_after_malformed(self, post):
+        post.return_value = _response(429, {"Retry-After": "soon"})
+        with self.assertRaises(AnimeThemesThrottled) as cm:
+            animethemes._query_api("query", {})
+        self.assertEqual(cm.exception.retry_after, animethemes.DEFAULT_RETRY_AFTER)
 
 
 class RequestAnimesTestCase(TestCase):
@@ -159,6 +211,23 @@ class GetUserThemesTaskTestCase(TestCase):
 
         with self.assertRaises(RetryTask):
             self.task.run_batch([({"mal_id": 1, "anime_title": "One"}, 0)])
+
+
+    @mock.patch("quiz.tasks.exit_event")
+    @mock.patch("quiz.tasks.request_animes")
+    def test_unreachable_waits_and_retries(self, request_animes_, exit_event):
+        """A network error makes the worker wait and try the batch again."""
+        request_animes_.side_effect = [
+            AnimeThemesUnreachable(requests.ConnectionError(), retry_after=5),
+            {1: []},
+        ]
+        exit_event.wait.return_value = False
+
+        self.task.run_batch([({"mal_id": 1, "anime_title": "One"}, 0)])
+
+        exit_event.wait.assert_called_once_with(5)
+        self.assertEqual(request_animes_.call_count, 2)
+        self.assertEqual(cache.get("themes-1"), [])
 
 
 class PopBatchTestCase(TestCase):

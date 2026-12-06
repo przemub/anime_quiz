@@ -14,11 +14,16 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, TypedDict, List, Dict, Optional
 
 import requests
 
 BASE = "https://graphql.animethemes.moe"
+# (connect, read) timeouts in seconds
+TIMEOUT = (5, 60)
+DEFAULT_RETRY_AFTER = 30
 SESSION = requests.session()
 SESSION.headers = {
     "User-Agent": "quiz.moe (contact: prem@prem.moe)",
@@ -55,7 +60,7 @@ class AnimeThemesThrottled(AnimeThemesTryLater):
 class AnimeThemesDown(AnimeThemesTryLater):
     """animethemes.moe is down. Try later."""
 
-    def __init__(self, status_code: int, retry_after: int = 30):
+    def __init__(self, status_code: int, retry_after: int = DEFAULT_RETRY_AFTER):
         self.status_code = status_code
         self.retry_after = retry_after
 
@@ -64,6 +69,39 @@ class AnimeThemesDown(AnimeThemesTryLater):
             f"animethemes.moe is down with code {self.status_code}. "
             f"Trying again in {self.retry_after} seconds."
         )
+
+
+class AnimeThemesUnreachable(AnimeThemesTryLater):
+    """animethemes.moe could not be reached or timed out. Try later."""
+
+    def __init__(
+        self, error: requests.RequestException, retry_after: int = DEFAULT_RETRY_AFTER
+    ):
+        self.error = error
+        self.retry_after = retry_after
+
+    def message(self):
+        return (
+            f"animethemes.moe is unreachable: {self.error}. "
+            f"Trying again in {self.retry_after} seconds."
+        )
+
+
+def _parse_retry_after(value: Optional[str]) -> int:
+    """Parse a Retry-After header, given in seconds or as an HTTP date."""
+    if value is None:
+        return DEFAULT_RETRY_AFTER
+    try:
+        return max(int(value), 0)
+    except ValueError:
+        pass
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return DEFAULT_RETRY_AFTER
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return max(int((retry_at - datetime.now(timezone.utc)).total_seconds()), 0)
 
 
 class Artist(TypedDict):
@@ -124,10 +162,15 @@ query AnimesByMalIds($malIds: [Int!]!) {
 
 
 def _query_api(query: str, variables: Dict[str, Any]) -> dict:
-    r = SESSION.post(BASE, json={"query": query, "variables": variables})
+    try:
+        r = SESSION.post(
+            BASE, json={"query": query, "variables": variables}, timeout=TIMEOUT
+        )
+    except (requests.ConnectionError, requests.Timeout) as e:
+        raise AnimeThemesUnreachable(e) from e
 
     if r.status_code == 429:
-        raise AnimeThemesThrottled(int(r.headers.get("Retry-After", 30)))
+        raise AnimeThemesThrottled(_parse_retry_after(r.headers.get("Retry-After")))
     elif r.status_code in (502, 503, 504):
         raise AnimeThemesDown(r.status_code)
     elif r.status_code != 200:
