@@ -28,7 +28,7 @@ from quiz.animethemes import (
     AnimeThemesUnreachable,
     request_animes,
 )
-from quiz.tasks import GetUserThemesTask, RetryTask
+from quiz.tasks import GetLyricsTask, GetUserThemesTask, RetryTask
 
 
 def make_graphql_anime(mal_id: int, theme_id: int) -> dict:
@@ -228,6 +228,32 @@ class GetUserThemesTaskTestCase(TestCase):
         exit_event.wait.assert_called_once_with(5)
         self.assertEqual(request_animes_.call_count, 2)
         self.assertEqual(cache.get("themes-1"), [])
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache"
+        }
+    }
+)
+class GetLyricsTaskTestCase(TestCase):
+    """Tests for fetching lyrics in the worker."""
+
+    def setUp(self):
+        cache.clear()
+
+    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
+    @mock.patch("quiz.tasks.exit_event")
+    def test_exiting_retries_instead_of_caching(self, exit_event, search_lyrics):
+        """Shutting down hands the task back rather than caching "Not found"."""
+        exit_event.is_set.return_value = True
+
+        with self.assertRaises(RetryTask):
+            GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
+
+        search_lyrics.assert_not_called()
+        self.assertIsNone(cache.get("lyrics-1"))
 
 
 class PopBatchTestCase(TestCase):

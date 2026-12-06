@@ -302,6 +302,8 @@ class GetLyricsTask(TaskBase):
                     self.waiting_time = 1
                 return lyrics
 
+            raise RetryTask()
+
         lyrics = first(run_query(q) for q in queries) or "Not found"
         lyrics = lyrics.replace("\n", "<br>")
 
