@@ -47,9 +47,6 @@ logger = logging.getLogger(__name__)
 exit_event = threading.Event()
 
 
-MISSING_IN_ANIMETHEMES = 1
-
-
 def redis_client() -> redis.Redis:
     return redis.from_url(
         settings.QUEUE_DB,

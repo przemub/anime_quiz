@@ -21,7 +21,7 @@ from unittest import mock
 import redis
 from django.conf import settings
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, override_settings
 
 from quiz import animethemes, tasks
 from quiz.animethemes import request_anime
@@ -34,7 +34,7 @@ from quiz.tests.helpers import make_mal_theme
         "default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
     }
 )
-class MyAnimeListTestCase(TestCase):
+class MyAnimeListTestCase(SimpleTestCase):
     """
     Call the function which pulls the anime to query from MAL and check
     if it queued the job to get themes from animethemes.moe.
@@ -92,7 +92,7 @@ class MyAnimeListTestCase(TestCase):
         )
 
 
-class AnimeThemesMoeTestCase(TestCase):
+class AnimeThemesMoeTestCase(SimpleTestCase):
     """
     Test if pulling the themes from animethemes.moe works.
     """
@@ -129,7 +129,7 @@ class IntegrationTestGetUserThemesTask(tasks.GetUserThemesTask):
         }
     }
 )
-class ThemesWorkerTestCase(TestCase):
+class ThemesWorkerTestCase(SimpleTestCase):
     """
     Run a real theme worker against Redis from settings.QUEUE_DB
     and animethemes.moe. Skipped if that Redis is unreachable.

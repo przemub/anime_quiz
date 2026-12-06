@@ -20,7 +20,7 @@ from unittest import mock
 
 import requests
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, override_settings
 
 from quiz import animethemes
 from quiz.animethemes import (
@@ -108,7 +108,7 @@ class QueryApiTestCase(SimpleTestCase):
         self.assertEqual(cm.exception.retry_after, animethemes.DEFAULT_RETRY_AFTER)
 
 
-class RequestAnimesTestCase(TestCase):
+class RequestAnimesTestCase(SimpleTestCase):
     """Tests for mapping a batched GraphQL response back to MAL ids."""
 
     @mock.patch("quiz.animethemes._query_api")
@@ -161,7 +161,7 @@ class RequestAnimesTestCase(TestCase):
         }
     }
 )
-class GetUserThemesTaskTestCase(TestCase):
+class GetUserThemesTaskTestCase(SimpleTestCase):
     """Tests for fetching a batch of anime in the worker."""
 
     def setUp(self):
@@ -237,7 +237,7 @@ class GetUserThemesTaskTestCase(TestCase):
         }
     }
 )
-class GetLyricsTaskTestCase(TestCase):
+class GetLyricsTaskTestCase(SimpleTestCase):
     """Tests for fetching lyrics in the worker."""
 
     def setUp(self):
@@ -264,7 +264,7 @@ class GetLyricsTaskTestCase(TestCase):
         self.assertIsNone(cache.get("lyrics-1"))
 
 
-class PopBatchTestCase(TestCase):
+class PopBatchTestCase(SimpleTestCase):
     """Tests for taking several queued tasks at once."""
 
     def test_takes_up_to_batch_size(self):

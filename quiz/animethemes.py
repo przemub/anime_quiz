@@ -29,8 +29,6 @@ SESSION.headers = {
     "User-Agent": "quiz.moe (contact: prem@prem.moe)",
 }
 
-MISSING_IN_ANIMETHEMES = 1
-
 
 class AnimeThemesTryLater(Exception):
     """Request the caller to try after retry_after seconds."""

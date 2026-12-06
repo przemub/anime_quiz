@@ -18,7 +18,7 @@ from collections import Counter
 from html.parser import HTMLParser
 from unittest import mock
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, override_settings
 
 from quiz.mal import MyanimelistException
 from quiz.views import (
@@ -31,7 +31,7 @@ from quiz.views import (
 from quiz.tests.helpers import make_theme
 
 
-class ChooseThemeTestCase(TestCase):
+class ChooseThemeTestCase(SimpleTestCase):
     """Tests for the repeat-avoidance algorithm in _choose_theme."""
 
     def test_picks_from_available(self):
@@ -106,7 +106,7 @@ class ChooseThemeTestCase(TestCase):
             self.assertIn(theme["id"], set(range(1, size + 1)))
 
 
-class ApplyThemesFiltersTestCase(TestCase):
+class ApplyThemesFiltersTestCase(SimpleTestCase):
     """Tests for _apply_themes_filters."""
 
     def test_openings_only(self):
@@ -200,7 +200,7 @@ def _playable_theme(id, type="OP"):
         },
     },
 )
-class ViewTestCase(TestCase):
+class ViewTestCase(SimpleTestCase):
     """Requests the quiz view with _get_user_themes mocked out."""
 
     def get(self, get_user_themes, params, lyrics=None):
@@ -348,7 +348,7 @@ class FallbackTestCase(ViewTestCase):
         )
 
 
-class RobotsTxtTestCase(TestCase):
+class RobotsTxtTestCase(SimpleTestCase):
     def test_served_as_plain_text(self):
         response = self.client.get("/robots.txt")
 
@@ -359,7 +359,7 @@ class RobotsTxtTestCase(TestCase):
 @override_settings(
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 )
-class HealthViewTestCase(TestCase):
+class HealthViewTestCase(SimpleTestCase):
     def head(self, side_effect=None):
         with mock.patch.object(
             UserThemesView, "_get_user_themes", side_effect=side_effect
