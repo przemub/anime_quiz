@@ -5,11 +5,19 @@ on:
     branches: ["master"]
 
 jobs:
+  unit-tests:
+    name: Run unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Run unit tests
+        run: uv run --python 3.12 python manage.py test --exclude-tag integration
   test:
     name: Run tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Build the stack
         run: >
           touch .env &&
@@ -27,7 +35,7 @@ jobs:
   release:
     name: Push to Docker Hub
     runs-on: ubuntu-latest
-    needs: test
+    needs: [unit-tests, test]
     steps:
     - name: Set up QEMU
       uses: docker/setup-qemu-action@v3
@@ -51,7 +59,7 @@ jobs:
   deploy:
     name: Deploy on the official instance
     runs-on: ubuntu-latest
-    needs: test
+    needs: release
     steps:
     - name: Connect via SSH
       uses: appleboy/ssh-action@v1.2.0
@@ -66,7 +74,6 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.local.yml pull
           docker compose -f docker-compose.yml -f docker-compose.local.yml build --pull
           docker compose -f docker-compose.yml -f docker-compose.local.yml run --rm -v "$(pwd)/static:/usr/src/app/static" --user $(id -u):$(id -g) anime_quiz anime_quiz-manage collectstatic --no-input
-          docker compose -f docker-compose.yml -f docker-compose.local.yml build --pull
           docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
           docker system prune -f
 

@@ -21,7 +21,7 @@ from unittest import mock
 import redis
 from django.conf import settings
 from django.core.cache import cache
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, override_settings, tag
 
 from quiz import animethemes, tasks
 from quiz.animethemes import request_anime
@@ -29,6 +29,7 @@ from quiz.views import UserThemesView, TaskStatus
 from quiz.tests.helpers import make_mal_theme
 
 
+@tag("integration")
 @override_settings(
     CACHES={
         "default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
@@ -92,6 +93,7 @@ class MyAnimeListTestCase(SimpleTestCase):
         )
 
 
+@tag("integration")
 class AnimeThemesMoeTestCase(SimpleTestCase):
     """
     Test if pulling the themes from animethemes.moe works.
@@ -122,6 +124,7 @@ class IntegrationTestGetUserThemesTask(tasks.GetUserThemesTask):
     name = "test_get_user_themes_task"
 
 
+@tag("integration")
 @override_settings(
     CACHES={
         "default": {

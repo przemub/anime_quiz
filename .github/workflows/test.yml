@@ -5,11 +5,19 @@ on:
     branches-ignore: ["master"]
 
 jobs:
+  unit-tests:
+    name: Run unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Run unit tests
+        run: uv run --python 3.12 python manage.py test --exclude-tag integration
   test:
     name: Run tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Build the stack
         run: >
           touch .env &&
