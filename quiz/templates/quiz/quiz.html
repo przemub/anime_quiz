@@ -106,7 +106,7 @@ along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
                         </div>
 
                         <div class="form-check">
-                            <input type="hidden" id="type-nsfw" name="nsfw" value="off">
+                            <input type="hidden" name="nsfw" value="off">
                             <input type="checkbox" class="form-check-input" id="type-nsfw" name="nsfw" {% if nsfw %}checked{% endif %}>
                             <label class="form-check-label" for="type-nsfw">NSFW</label>
                         </div>
@@ -141,7 +141,7 @@ along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
                 </div>
 
                  <div class="form-group">
-                   <label for="user" class="form-label">MAL usernames:</label>
+                   <label class="form-label">MAL usernames:</label>
                      <button id="addUserBtn" class="btn btn-outline-success w-100 mt-1" type="button" onclick="addUser()">Add a MAL user</button>
                  </div>
 

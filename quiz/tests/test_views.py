@@ -14,6 +14,8 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
+from collections import Counter
+from html.parser import HTMLParser
 from unittest import mock
 
 from django.test import TestCase, override_settings
@@ -237,6 +239,30 @@ class LyricsEscapingTestCase(ViewTestCase):
         self.assertContains(
             response, "&lt;b&gt;love&lt;/b&gt; &lt;3<br>second line"
         )
+
+
+class _IdCollector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = Counter()
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name == "id":
+                self.ids[value] += 1
+
+
+class PageMarkupTestCase(ViewTestCase):
+    def test_ids_are_unique(self):
+        """Duplicate ids break labels and getElementById."""
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1)], {"user": "someone"}
+        )
+        collector = _IdCollector()
+        collector.feed(response.content.decode())
+
+        duplicates = {i: n for i, n in collector.ids.items() if n > 1}
+        self.assertEqual(duplicates, {})
 
 
 class FallbackTestCase(ViewTestCase):
