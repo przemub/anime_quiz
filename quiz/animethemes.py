@@ -1,4 +1,4 @@
-#      Copyright (c) 2021-24 Przemysław Buczkowski
+#      Copyright (c) 2021-26 Przemysław Buczkowski
 #
 #      This file is part of Anime Quiz.
 #
@@ -14,11 +14,11 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
-from typing import TypedDict, List, Dict, Optional, Union
+from typing import Any, TypedDict, List, Dict, Optional
 
 import requests
 
-BASE = "https://api.animethemes.moe"
+BASE = "https://graphql.animethemes.moe"
 SESSION = requests.session()
 SESSION.headers = {
     "User-Agent": "quiz.moe (contact: prem@prem.moe)",
@@ -66,86 +66,117 @@ class AnimeThemesDown(AnimeThemesTryLater):
         )
 
 
-class AnimeSearchResult(TypedDict):
-    """Dictionary returned from /search API method."""
-
-    id: int
+class Artist(TypedDict):
     name: str
-    slug: str
-
-
-class Resource(TypedDict):
-    """animethemes.moe speak for external reference to the anime."""
-
-    id: str
-    external_id: str
-    site: str
 
 
 class Song(TypedDict):
     id: int
     title: str
+    artists: List[Artist]
+
+
+class Video(TypedDict):
+    lyrics: bool
+    link: str
+
+
+class Entry(TypedDict):
+    nsfw: bool
+    spoiler: bool
+    videos: List[Video]
 
 
 class Theme(TypedDict):
+    id: int
+    type: str
+    slug: str
     anime_title: str
     song: Song
+    animethemeentries: List[Entry]
 
 
-class Anime(AnimeSearchResult):
-    """
-    Dictionary returned from /anime/{slug} method.
-    The difference to AnimeSearchResult is that it can include additional information.
-    """
+ANIME_BY_MAL_ID_QUERY = """
+query AnimeByMalId($malId: Int!) {
+  findAnimeByExternalSite(site: MAL, id: [$malId]) {
+    animethemes {
+      id
+      type
+      slug
+      song {
+        id
+        title { romaji native }
+        performances { artist { name { main } } }
+      }
+      animethemeentries {
+        nsfw
+        spoiler
+        videos { nodes { lyrics link } }
+      }
+    }
+  }
+}
+"""
 
-    resources: Optional[List[Resource]]
-    animethemes: List[Theme]
 
-
-GET_PARAM = Union[str, int, float, List[Union[str, int, float]]]
-
-
-def _query_api(path: str, params: Dict[str, GET_PARAM]) -> dict:
-    if path[0] != "/":
-        path = "/" + path
-    r = SESSION.get(BASE + path, params=params)
+def _query_api(query: str, variables: Dict[str, Any]) -> dict:
+    r = SESSION.post(BASE, json={"query": query, "variables": variables})
 
     if r.status_code == 429:
         raise AnimeThemesThrottled(int(r.headers.get("Retry-After", 30)))
-    elif r.status_code in (502, 504):
+    elif r.status_code in (502, 503, 504):
         raise AnimeThemesDown(r.status_code)
     elif r.status_code != 200:
         raise Exception(r.status_code)
 
-    return r.json()
+    body = r.json()
+    if body.get("errors"):
+        raise Exception(f"animethemes.moe GraphQL errors: {body['errors']}")
+
+    return body["data"]
+
+
+def _convert_theme(theme: dict, anime_title: str) -> Optional[Theme]:
+    """Flatten a GraphQL theme into the shape used by the rest of the app."""
+    song = theme["song"]
+    if song is None:
+        return None
+
+    return {
+        "id": theme["id"],
+        "type": theme["type"],
+        "slug": theme["slug"],
+        "anime_title": anime_title,
+        "song": {
+            "id": song["id"],
+            "title": song["title"]["romaji"] or song["title"]["native"] or "",
+            "artists": [
+                {"name": performance["artist"]["name"]["main"]}
+                for performance in song["performances"]
+            ],
+        },
+        "animethemeentries": [
+            {
+                "nsfw": entry["nsfw"],
+                "spoiler": entry["spoiler"],
+                "videos": entry["videos"]["nodes"],
+            }
+            for entry in theme["animethemeentries"]
+        ],
+    }
 
 
 def request_anime(mal_id: int, title: str) -> list[Theme]:
-    """Looks up a MAL id on animethemes and returns an animethemes id."""
+    """Returns the themes of the anime with the given MAL id."""
 
-    animes: List[AnimeSearchResult] = _query_api(
-        "/search/", params={"q": title, "fields[search]": "anime"}
-    )["search"]["anime"]
+    animes = _query_api(ANIME_BY_MAL_ID_QUERY, {"malId": mal_id})[
+        "findAnimeByExternalSite"
+    ]
+    if not animes:
+        return []
 
-    for anime in animes:
-        anime_full_data: Anime = _query_api(
-            "/anime/" + anime["slug"],
-            params={
-                "include": "resources,"
-                "animethemes.animethemeentries.videos,"
-                "animethemes.song,"
-                "animethemes.song.artists"
-            },
-        )["anime"]
-
-        if mal_id in (
-            res["external_id"]
-            for res in anime_full_data["resources"]
-            if res["site"] == "MyAnimeList"
-        ):
-            # Add some needed data to each theme
-            for theme in anime_full_data["animethemes"]:
-                theme["anime_title"] = title
-
-            return anime_full_data["animethemes"]
-    return []
+    return [
+        converted
+        for theme in animes[0]["animethemes"]
+        if (converted := _convert_theme(theme, title)) is not None
+    ]
