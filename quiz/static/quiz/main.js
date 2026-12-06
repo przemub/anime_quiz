@@ -24,7 +24,21 @@ Object.defineProperty(HTMLMediaElement.prototype, 'playing', {
   }
 })
 
+function userInputs () {
+  return document.querySelectorAll('form#settings-form input[name=user]')
+}
+
+function updateAddUserButton () {
+  const button = document.getElementById('addUserBtn')
+  const maxUsers = parseInt(button.dataset.maxUsers)
+  button.disabled = userInputs().length >= maxUsers
+  button.title = button.disabled ? `At most ${maxUsers} MAL lists can be used at once.` : ''
+}
+
 function addUser (username) {
+  const button = document.getElementById('addUserBtn')
+  if (userInputs().length >= parseInt(button.dataset.maxUsers)) { return }
+
   const template = document.getElementById('username-template')
 
   const newUser = template.content.querySelector('div.input-group').cloneNode(true)
@@ -33,13 +47,13 @@ function addUser (username) {
     input.value = username
   }
 
-  document.getElementById('addUserBtn').insertAdjacentElement(
-    'beforebegin', newUser
-  )
+  button.insertAdjacentElement('beforebegin', newUser)
+  updateAddUserButton()
 }
 
 function removeUser (element) {
   element.parentNode.parentNode.removeChild(element.parentNode)
+  updateAddUserButton()
 }
 
 function initRemRamImageHiding () {
@@ -166,10 +180,7 @@ function saveSettings () {
   )
   for (const checkbox of checkboxes) { localStorage.setItem(checkbox.id, checkbox.checked.toString()) }
 
-  const userInputs = document.querySelectorAll(
-    'form#settings-form input[name=user]'
-  )
-  const users = [...userInputs].map((input) => { return input.value }).join(',')
+  const users = [...userInputs()].map((input) => { return input.value }).join(',')
   localStorage.setItem('users', users)
 
   localStorage.setItem('settings_saved', 'true')

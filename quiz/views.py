@@ -16,6 +16,7 @@
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
 import logging
 import random as random_module
+import re
 
 from django.core.cache import cache
 from django.http import HttpResponse
@@ -32,6 +33,34 @@ logger = logging.getLogger()
 
 class TaskStatus(Exception):
     pass
+
+
+MAL_USERNAME = re.compile(r"[a-z0-9_-]{2,16}")
+MAX_USERS = 10
+
+
+def parse_users(raw_users: list[str]) -> tuple[list[str], list[str]]:
+    """Normalise and validate requested MAL usernames.
+
+    Returns the unique, valid, lowercased usernames, at most MAX_USERS
+    of them, and alerts about the ones that were dropped.
+    """
+    users = []
+    alerts = []
+    for raw_user in raw_users:
+        user = raw_user.strip().lower()
+        if not user or user in users:
+            continue
+        if not MAL_USERNAME.fullmatch(user):
+            alerts.append(f"{raw_user.strip()} is not a valid MAL username.")
+            continue
+        users.append(user)
+
+    if len(users) > MAX_USERS:
+        alerts.append(f"Only the first {MAX_USERS} MAL lists are used.")
+        users = users[:MAX_USERS]
+
+    return users, alerts
 
 
 class UserThemesView(View):
@@ -209,7 +238,7 @@ class UserThemesView(View):
            This should happen only when one of the users has a very small
            list (<3 themes).
         """
-        users = request.GET.getlist("user", ["przemub"])
+        users, alerts = parse_users(request.GET.getlist("user", ["przemub"]))
 
         # Get theme filters
         default = request.GET.get("default", "yes") == "yes"
@@ -245,7 +274,6 @@ class UserThemesView(View):
 
         users_shuffled = random.sample(users, len(users))
         themes = None
-        alerts = []
         enqueued_users = []
 
         # Queue all users and collect available theme lists
@@ -339,6 +367,7 @@ class UserThemesView(View):
             "all_statuses": self.ALL_STATUSES,
             "alerts": alerts,
             "send_just_player": send_just_player,
+            "max_users": MAX_USERS,
         }
 
         return render(request, "quiz/quiz.html", context)

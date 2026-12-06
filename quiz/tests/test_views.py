@@ -18,10 +18,10 @@ from collections import Counter
 from html.parser import HTMLParser
 from unittest import mock
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from quiz.mal import MyanimelistException
-from quiz.views import TaskStatus, UserThemesView
+from quiz.views import MAX_USERS, TaskStatus, UserThemesView, parse_users
 from quiz.tests.helpers import make_theme
 
 
@@ -212,9 +212,10 @@ class AlertEscapingTestCase(ViewTestCase):
     PAYLOAD = "<img src=x onerror=alert(1)>"
 
     def test_username_is_escaped(self):
+        requested = []
+
         def get_user_themes(user, _statuses):
-            if user == self.PAYLOAD:
-                raise MyanimelistException(f"User {user} does not exist on MAL.")
+            requested.append(user)
             return [_playable_theme(1)]
 
         response = self.get(get_user_themes, {"user": self.PAYLOAD})
@@ -222,8 +223,37 @@ class AlertEscapingTestCase(ViewTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(self.PAYLOAD.encode(), response.content)
         self.assertContains(
-            response, "User &lt;img src=x onerror=alert(1)&gt; does not exist on MAL."
+            response, "&lt;img src=x onerror=alert(1)&gt; is not a valid MAL username."
         )
+        self.assertEqual(requested, ["przemub"])
+
+
+class ParseUsersTestCase(SimpleTestCase):
+    def test_normalises_and_deduplicates(self):
+        users, alerts = parse_users([" Przemub ", "przemub", "PRZEMUB", "", "other_user-1"])
+
+        self.assertEqual(users, ["przemub", "other_user-1"])
+        self.assertEqual(alerts, [])
+
+    def test_rejects_invalid(self):
+        users, alerts = parse_users(["ok", "a", "x" * 17, "a/../b", "with space"])
+
+        self.assertEqual(users, ["ok"])
+        self.assertEqual(
+            alerts,
+            [
+                "a is not a valid MAL username.",
+                f"{'x' * 17} is not a valid MAL username.",
+                "a/../b is not a valid MAL username.",
+                "with space is not a valid MAL username.",
+            ],
+        )
+
+    def test_caps_number_of_users(self):
+        users, alerts = parse_users([f"user{i}" for i in range(MAX_USERS + 5)])
+
+        self.assertEqual(users, [f"user{i}" for i in range(MAX_USERS)])
+        self.assertEqual(alerts, [f"Only the first {MAX_USERS} MAL lists are used."])
 
 
 class LyricsEscapingTestCase(ViewTestCase):
@@ -263,6 +293,13 @@ class PageMarkupTestCase(ViewTestCase):
 
         duplicates = {i: n for i, n in collector.ids.items() if n > 1}
         self.assertEqual(duplicates, {})
+
+    def test_user_limit_passed_to_page(self):
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1)], {"user": "someone"}
+        )
+
+        self.assertContains(response, f'data-max-users="{MAX_USERS}"')
 
 
 class FallbackTestCase(ViewTestCase):
