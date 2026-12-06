@@ -335,11 +335,11 @@ function initResultsSaving () {
   observer.observe(results, { attributes: true, childList: true, subtree: true, characterData: true })
 
   // Update field's value for saving
-  for (const playerField of document.getElementsByClassName('form-control user-field player-field')) {
-    playerField.onchange = function (value) {
-      playerField.outerHTML = playerField.outerHTML.replace(/value=".*"/, 'value="' + playerField.value + '"')
+  results.addEventListener('change', function (event) {
+    if (event.target.classList.contains('player-field')) {
+      event.target.setAttribute('value', event.target.value)
     }
-  }
+  })
 }
 
 function initColorMode () {
