@@ -243,7 +243,7 @@ class UserThemesView(View):
 
         users_shuffled = random.sample(users, len(users))
         themes = None
-        alert = ""
+        alerts = []
         enqueued_users = []
 
         # Queue all users and collect available theme lists
@@ -254,22 +254,22 @@ class UserThemesView(View):
             except TaskStatus:
                 enqueued_users.append(user)
             except MyanimelistException:
-                alert += f"User {user} does not exist. <br />"
+                alerts.append(f"User {user} does not exist.")
             else:
                 if user_themes:
                     available_users.append((user, user_themes))
                 else:
-                    alert += f"User {user} has an empty list. <br />"
+                    alerts.append(f"User {user} has an empty list.")
 
         request._quiz_context["available_users"] = [u for u, _ in available_users]
         request._quiz_context["enqueued_users"] = enqueued_users
 
         if enqueued_users:
             plural = len(enqueued_users) > 1
-            alert += (
+            alerts.append(
                 f"User{'s' if plural else ''} "
                 f"{', '.join(enqueued_users)} "
-                f"{'have' if plural else 'has'} been enqueued.<br />"
+                f"{'have' if plural else 'has'} been enqueued."
             )
 
         # Try each user's themes with filters applied
@@ -280,11 +280,11 @@ class UserThemesView(View):
             if filtered:
                 themes = filtered
             else:
-                alert += f"After filtering, user {user} has an empty list. <br />"
+                alerts.append(f"After filtering, user {user} has an empty list.")
 
         # Fallback to przemub's list
         if not themes:
-            alert += "Playing przemub's list."
+            alerts.append("Playing przemub's list.")
             try:
                 przemub_themes = self._get_user_themes("przemub", statuses)
             except TaskStatus as status:
@@ -326,7 +326,7 @@ class UserThemesView(View):
             "statuses": statuses,
             "lyrics": mark_safe(lyrics),
             "all_statuses": self.ALL_STATUSES,
-            "alert": mark_safe(alert),
+            "alerts": alerts,
             "send_just_player": send_just_player,
         }
 

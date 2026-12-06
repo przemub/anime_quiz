@@ -19,9 +19,9 @@ along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
 
 {% load static %}
 
-{% if send_just_player and alert %}
+{% if send_just_player and alerts %}
 <div class="alert alert-primary">
-    {{ alert }}
+    {% for alert in alerts %}{{ alert }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
 </div>
 {% endif %}
 
@@ -51,9 +51,9 @@ along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
 <nav class="navbar navbar-expand">
     <a class="navbar-brand ms-4" href="#">Anime Themes Quiz</a>
 
-    {% if alert %}
+    {% if alerts %}
     <div class="alert alert-primary">
-        {{ alert }}
+        {% for alert in alerts %}{{ alert }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
     </div>
     {% endif %}
 

@@ -14,8 +14,11 @@
 #
 #      You should have received a copy of the GNU Affero General Public License
 #      along with Anime Quiz.  If not, see <https://www.gnu.org/licenses/>.
-from django.test import TestCase
+from unittest import mock
 
+from django.test import TestCase, override_settings
+
+from quiz.mal import MyanimelistException
 from quiz.views import UserThemesView
 from quiz.tests.helpers import make_theme
 
@@ -153,3 +156,34 @@ class ApplyThemesFiltersTestCase(TestCase):
             themes, openings=True, endings=False, spoilers=True, nsfw=True, karaoke=False
         )
         self.assertEqual(result, [])
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+)
+class AlertEscapingTestCase(TestCase):
+    """Usernames shown in alerts must be HTML-escaped."""
+
+    PAYLOAD = "<img src=x onerror=alert(1)>"
+
+    @staticmethod
+    def _get_user_themes(user, _statuses):
+        if user == AlertEscapingTestCase.PAYLOAD:
+            raise MyanimelistException(f"User {user} does not exist on MAL.")
+        theme = make_theme(1)
+        theme.update(anime_title="Anime", slug="OP1")
+        return [theme]
+
+    def test_username_is_escaped(self):
+        with mock.patch.object(
+            UserThemesView,
+            "_get_user_themes",
+            staticmethod(self._get_user_themes),
+        ), mock.patch("quiz.views.find_cached_lyrics", return_value=None):
+            response = self.client.get("/", {"user": self.PAYLOAD})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.PAYLOAD.encode(), response.content)
+        self.assertContains(
+            response, "User &lt;img src=x onerror=alert(1)&gt; does not exist."
+        )
