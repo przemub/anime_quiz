@@ -40,7 +40,6 @@ MAL_OPTIONS = {
         "minpriority": 0,
         "minscore": 0,  # TODO: Add a filter based on that
     },
-    "statuses": [1, 2],
 }
 
 
@@ -142,10 +141,10 @@ def get_raw_mal(username: str, **kwargs) -> list:
         offset += 300
 
 
-def filter_mal(data: list) -> list[tuple[int, str]]:
+def filter_mal(data: list, statuses: list[int]) -> list[tuple[int, str]]:
     """
     Filters a MAL list and returns a list of malids and titles.
-    Removes all unwanted statuses, scores, priorities.
+    Removes entries with other statuses, and unwanted scores, priorities.
     Also filters out unreleased anime.
     """
     titles = []
@@ -158,7 +157,7 @@ def filter_mal(data: list) -> list[tuple[int, str]]:
         title = entry["anime_title"]
 
         if not (  # animelist options
-            status in MAL_OPTIONS["statuses"]
+            status in statuses
             and score >= MAL_OPTIONS["animelist"]["minscore"]
             and priority >= MAL_OPTIONS["animelist"]["minpriority"]
         ):

@@ -23,7 +23,7 @@ from django.shortcuts import render
 from django.utils.html import format_html
 from django.views.generic.base import View
 
-from .mal import get_raw_mal, filter_mal, MAL_OPTIONS, MyanimelistException
+from .mal import get_raw_mal, filter_mal, MyanimelistException
 from .tasks import GetUserThemesTask, find_cached_lyrics
 
 random = random_module.SystemRandom()
@@ -56,8 +56,7 @@ class UserThemesView(View):
             mal_data = get_raw_mal(user)
             cache.set(mal_key, mal_data, 60 * 60 * 24 * 7)  # Expire in a week
 
-        MAL_OPTIONS["statuses"] = statuses
-        mal_data = filter_mal(mal_data)
+        mal_data = filter_mal(mal_data, statuses)
 
         if not mal_data:
             return []

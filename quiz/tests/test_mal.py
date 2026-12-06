@@ -19,7 +19,13 @@ from unittest import mock
 import requests
 from django.test import SimpleTestCase
 
-from quiz.mal import MAL_ATTEMPTS, MAL_TIMEOUT, MyanimelistException, get_mal_part
+from quiz.mal import (
+    MAL_ATTEMPTS,
+    MAL_TIMEOUT,
+    MyanimelistException,
+    filter_mal,
+    get_mal_part,
+)
 
 
 def _response(status_code: int, content: bytes) -> requests.Response:
@@ -83,3 +89,27 @@ class GetMalPartTestCase(SimpleTestCase):
         delays = [call.args[0] for call in sleep.call_args_list]
         self.assertEqual(len(delays), MAL_ATTEMPTS - 1)
         self.assertEqual(delays, sorted(delays))
+
+
+def _mal_entry(anime_id: int, status: int, start_date="01-01-20") -> dict:
+    return {
+        "anime_id": anime_id,
+        "anime_title": f"Anime {anime_id}",
+        "status": status,
+        "score": 0,
+        "priority_string": "Low",
+        "anime_start_date_string": start_date,
+    }
+
+
+class FilterMalTestCase(SimpleTestCase):
+    def test_keeps_only_given_statuses(self):
+        data = [_mal_entry(1, status=1), _mal_entry(2, status=2), _mal_entry(3, status=4)]
+
+        self.assertEqual(filter_mal(data, [1, 4]), [(1, "Anime 1"), (3, "Anime 3")])
+        self.assertEqual(filter_mal(data, [2]), [(2, "Anime 2")])
+
+    def test_skips_unreleased(self):
+        data = [_mal_entry(1, status=6, start_date=None)]
+
+        self.assertEqual(filter_mal(data, [6]), [])
