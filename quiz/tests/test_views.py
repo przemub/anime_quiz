@@ -220,7 +220,7 @@ class AlertEscapingTestCase(ViewTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(self.PAYLOAD.encode(), response.content)
         self.assertContains(
-            response, "User &lt;img src=x onerror=alert(1)&gt; does not exist."
+            response, "User &lt;img src=x onerror=alert(1)&gt; does not exist on MAL."
         )
 
 

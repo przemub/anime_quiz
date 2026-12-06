@@ -257,8 +257,8 @@ class UserThemesView(View):
                 user_themes = self._get_user_themes(user, statuses)
             except TaskStatus:
                 enqueued_users.append(user)
-            except MyanimelistException:
-                alerts.append(f"User {user} does not exist.")
+            except MyanimelistException as e:
+                alerts.append(str(e))
             else:
                 if user_themes:
                     available_users.append((user, user_themes))

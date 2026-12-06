@@ -23,13 +23,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 import logging
+import time
 
 import requests
-import requests.adapters
 
 
 logger = logging.getLogger(__name__)
 MALURL = "https://myanimelist.net/animelist/{user}/load.json"
+# (connect, read) timeouts in seconds
+MAL_TIMEOUT = (5, 15)
+# MAL is queried while the user waits, so keep the retries short.
+MAL_ATTEMPTS = 3
+MAL_BACKOFF = 0.5  # seconds, doubled after every failed attempt
 MAL_OPTIONS = {
     "animelist": {
         "minpriority": 0,
@@ -39,17 +44,12 @@ MAL_OPTIONS = {
 }
 
 
-class MalRetry(requests.adapters.Retry):
-    def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
-        # Check if the response is empty
-        if response and response.data == b'':
-            # Treat this as a retryable condition
-            return super().increment(method, url, response, error, _pool, _stacktrace)
-        return super().increment(method, url, response, error, _pool, _stacktrace)
-
-
 class MyanimelistException(Exception):
     pass
+
+
+class _MalTransientError(Exception):
+    """A failure that may go away if the request is retried."""
 
 
 def add_url_kwargs(url, kwargs=None):
@@ -76,15 +76,53 @@ def get_mal_part(username: str, **kwargs) -> list:
     url = MALURL.format(user=username)
     url = add_url_kwargs(url, kwargs)
 
-    r = requests.get(url)
-    if r.status_code == 200:
-        return r.json()
-    elif r.status_code == 400:
-        logger.info(f"User %s does not exist on MAL. Error: %s", username, r.json())
+    backoff = MAL_BACKOFF
+    for attempt in range(1, MAL_ATTEMPTS + 1):
+        try:
+            return _request_mal_part(url, username)
+        except _MalTransientError as e:
+            if attempt == MAL_ATTEMPTS:
+                logger.error(
+                    "Failed to download user %s from MAL after %d attempts: %s",
+                    username, attempt, e,
+                )
+                raise MyanimelistException(
+                    f"Failed to download user {username} from MAL."
+                ) from e
+            logger.info(
+                "Failed to download user %s from MAL (attempt %d/%d): %s. "
+                "Retrying in %.1f s.",
+                username, attempt, MAL_ATTEMPTS, e, backoff,
+            )
+            time.sleep(backoff)
+            backoff *= 2
+
+
+def _request_mal_part(url: str, username: str) -> list:
+    """Request one page of a MAL list, once."""
+    try:
+        r = requests.get(url, timeout=MAL_TIMEOUT)
+    except requests.RequestException as e:
+        raise _MalTransientError(e) from e
+
+    if r.status_code == 400:
+        logger.info("User %s does not exist on MAL. Error: %s", username, r.text[:500])
         raise MyanimelistException(f"User {username} does not exist on MAL.")
-    else:
-        logger.error(f"Failed to download user %s from MAL. Error: %s", username, r.json())
-        raise MyanimelistException(f"Failed to download user {username} from MAL.", username)
+    elif r.status_code == 429 or r.status_code >= 500:
+        raise _MalTransientError(f"status {r.status_code}: {r.text[:500]}")
+    elif r.status_code != 200:
+        # E.g. 403 for a private list: retrying will not help.
+        logger.error(
+            "Failed to download user %s from MAL. Status: %d, error: %s",
+            username, r.status_code, r.text[:500],
+        )
+        raise MyanimelistException(f"Failed to download user {username} from MAL.")
+
+    try:
+        return r.json()
+    except ValueError as e:
+        # MAL sometimes returns an empty body with a 200 status.
+        raise _MalTransientError(f"invalid JSON: {r.text[:500]!r}") from e
 
 
 def get_raw_mal(username: str, **kwargs) -> list:
