@@ -195,12 +195,12 @@ def _playable_theme(id, type="OP"):
 class ViewTestCase(TestCase):
     """Requests the quiz view with _get_user_themes mocked out."""
 
-    def get(self, get_user_themes, params):
+    def get(self, get_user_themes, params, lyrics=None):
         with mock.patch.object(
             UserThemesView,
             "_get_user_themes",
             staticmethod(get_user_themes),
-        ), mock.patch("quiz.views.find_cached_lyrics", return_value=None):
+        ), mock.patch("quiz.views.find_cached_lyrics", return_value=lyrics):
             return self.client.get("/", params)
 
 
@@ -221,6 +221,21 @@ class AlertEscapingTestCase(ViewTestCase):
         self.assertNotIn(self.PAYLOAD.encode(), response.content)
         self.assertContains(
             response, "User &lt;img src=x onerror=alert(1)&gt; does not exist on MAL."
+        )
+
+
+class LyricsEscapingTestCase(ViewTestCase):
+    """Lyrics are plain text: escaped, with newlines shown as line breaks."""
+
+    def test_lyrics_are_escaped(self):
+        response = self.get(
+            lambda _user, _statuses: [_playable_theme(1)],
+            {"user": "someone"},
+            lyrics="<b>love</b> <3\nsecond line",
+        )
+
+        self.assertContains(
+            response, "&lt;b&gt;love&lt;/b&gt; &lt;3<br>second line"
         )
 
 

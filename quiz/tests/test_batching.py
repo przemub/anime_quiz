@@ -244,6 +244,14 @@ class GetLyricsTaskTestCase(TestCase):
         cache.clear()
 
     @mock.patch("quiz.tasks.animelyrics.search_lyrics")
+    def test_caches_plain_text(self, search_lyrics):
+        search_lyrics.return_value = "first line\nsecond <line>"
+
+        GetLyricsTask().run(song_id=1, anime_title="One", song_title="Song")
+
+        self.assertEqual(cache.get("lyrics-1"), "first line\nsecond <line>")
+
+    @mock.patch("quiz.tasks.animelyrics.search_lyrics")
     @mock.patch("quiz.tasks.exit_event")
     def test_exiting_retries_instead_of_caching(self, exit_event, search_lyrics):
         """Shutting down hands the task back rather than caching "Not found"."""

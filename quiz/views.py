@@ -21,7 +21,6 @@ from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.html import format_html
-from django.utils.safestring import mark_safe
 from django.views.generic.base import View
 
 from .mal import get_raw_mal, filter_mal, MAL_OPTIONS, MyanimelistException
@@ -337,7 +336,7 @@ class UserThemesView(View):
             "nsfw": nsfw,
             "karaoke": karaoke,
             "statuses": statuses,
-            "lyrics": mark_safe(lyrics),
+            "lyrics": lyrics,
             "all_statuses": self.ALL_STATUSES,
             "alerts": alerts,
             "send_just_player": send_just_player,

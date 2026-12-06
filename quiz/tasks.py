@@ -305,7 +305,6 @@ class GetLyricsTask(TaskBase):
             raise RetryTask()
 
         lyrics = first(run_query(q) for q in queries) or "Not found"
-        lyrics = lyrics.replace("\n", "<br>")
 
         cache.set(cache_key, lyrics, 60 * 60 * 24 * 30)
 
