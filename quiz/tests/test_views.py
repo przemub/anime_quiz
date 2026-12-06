@@ -183,7 +183,14 @@ def _playable_theme(id, type="OP"):
 
 
 @override_settings(
-    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    # The manifest only exists after collectstatic.
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+        },
+    },
 )
 class ViewTestCase(TestCase):
     """Requests the quiz view with _get_user_themes mocked out."""
